@@ -47,6 +47,8 @@ sequenceDiagram
     H->>U: Fixed.
 ```
 
+To see the JSON of every step, read [What is sent to the provider](docs/api-calls.md).
+
 ## The parts
 
 | Part | What it does | Where |
