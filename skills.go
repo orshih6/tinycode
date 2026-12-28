@@ -99,7 +99,8 @@ var goodName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 //	---
 //	The text...
 //
-// It knows only "key: value", where the value can go on in indented lines. Real YAML has much more.
+// It knows only "key: value", where the value can go on in indented lines or be a
+// list with "- " in front of each item. Real YAML has much more.
 func readTextFile(path, name string) (head map[string]string, text string, err error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -115,7 +116,10 @@ func readTextFile(path, name string) (head map[string]string, text string, err e
 	key := ""
 	for _, line := range strings.Split(top, "\n") {
 		k, value, found := strings.Cut(line, ":")
+		item, isItem := strings.CutPrefix(strings.TrimSpace(line), "- ")
 		switch {
+		case isItem && key != "":
+			head[key] = strings.TrimPrefix(head[key]+", "+strings.Trim(item, `"' `), ", ")
 		case strings.HasPrefix(line, " ") && key != "":
 			head[key] = strings.TrimSpace(head[key] + " " + strings.TrimSpace(line))
 		case found:

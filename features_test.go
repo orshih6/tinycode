@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -605,5 +606,90 @@ func TestOtherModelGetsACleanList(t *testing.T) {
 	}
 	if a.messages = a.points[0].messages; dirty() {
 		t.Error("the other model gets the image or the reasoning after /rewind")
+	}
+}
+
+func TestRewindAfterUndo(t *testing.T) {
+	a, _ := newTestAgent(t, true,
+		callAnswer("write", map[string]string{"path": "a", "content": "1"}), doneAnswer,
+		doneAnswer,
+		callAnswer("write", map[string]string{"path": "b", "content": "1"}), doneAnswer)
+	if err := a.newChat(); err != nil {
+		t.Fatal(err)
+	}
+	for i, prompt := range []string{"make a", "only talk", "make b"} {
+		if i == 2 {
+			if _, err := a.undo(); err != nil { // takes back a
+				t.Fatal(err)
+			}
+		}
+		if err := a.ask(prompt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := a.rewind(2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat("b"); err == nil {
+		t.Error("the request that made b is gone, but b is still there")
+	}
+}
+
+func TestUndoWhenHelpersChangeTheSameFile(t *testing.T) {
+	t.Chdir(t.TempDir())
+	put(t, "f", "A")
+	a := &Agent{}
+	one, two := &Agent{parent: a}, &Agent{parent: a}
+	for _, step := range []struct {
+		helper *Agent
+		text   string
+	}{{one, "B"}, {two, "C"}} {
+		if err := step.helper.change("f", func() error { return os.WriteFile("f", []byte(step.text), 0o644) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(t, "f", "C, formatted")
+	one.changedByHook("f")
+	for _, want := range []string{"B", "A"} {
+		if _, err := a.undo(); err != nil || content("f") != want {
+			t.Fatalf("got %q, %v; want %q", content("f"), err, want)
+		}
+	}
+}
+
+func TestMCPServerThatDoesNotRead(t *testing.T) {
+	s, err := newMCPServer("x", MCPConfig{Command: "sleep", Args: []string{"30"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.stop()
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.call(ctx, "x", map[string]any{"text": strings.Repeat("x", 300_000)}) // more than fits into the pipe
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Error(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the call does not end")
+	}
+}
+
+func TestToolsAsAList(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, tools := range []string{"read, write", "[read, write]", "\n  - read\n  - write", "\n- read\n- write"} {
+		put(t, "agents/w.md", "---\ndescription: writes\ntools: "+tools+"\nmodel: m\n---\nDo it.\n")
+		helpers, err := loadHelpers([]string{"."})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(helpers[0].Tools, "+"); got != "read+write" || helpers[0].Model != "m" {
+			t.Errorf("%q gives %q", tools, got)
+		}
 	}
 }

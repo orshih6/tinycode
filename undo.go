@@ -39,9 +39,10 @@ func (a *Agent) change(path string, do func() error) error {
 	if err != nil {
 		return err
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.changes = append(a.changes, Change{path, existed, before, after})
+	main := a.main() // you undo in the main chat, also what a sub-agent did
+	main.mu.Lock()
+	defer main.mu.Unlock()
+	main.changes = append(main.changes, Change{path, existed, before, after})
 	return nil
 }
 
@@ -62,6 +63,9 @@ func (a *Agent) undo() (string, error) {
 		return "", err
 	}
 	a.changes = a.changes[:len(a.changes)-1]
+	for i := range a.points { // rewind counts the changes, and now there is one less
+		a.points[i].changes = min(a.points[i].changes, len(a.changes))
+	}
 	// Tell the model, or it still believes that its change is there.
 	a.add(Message{Role: "user", Content: "I undid your last change to " + last.Path + ". The file is as it was before that change."})
 	return shortPath(last.Path), nil
@@ -74,15 +78,32 @@ func (c Change) takeBack() error {
 	return os.WriteFile(c.Path, c.Before, 0o644) // an existing file keeps its permissions
 }
 
-// changedByHook looks at the last changed file again. A hook, for example a
+// main is the agent that you talk to: for a sub-agent, the one that started it.
+func (a *Agent) main() *Agent {
+	if a.parent != nil {
+		return a.parent
+	}
+	return a
+}
+
+// changedByHook looks at the changed file again. A hook, for example a
 // formatter, may have changed it, and undo must not take that for your work.
 func (a *Agent) changedByHook(path string) {
 	path, err := filepath.Abs(path)
-	if err != nil || len(a.changes) == 0 {
+	if err != nil {
 		return
 	}
-	last := &a.changes[len(a.changes)-1]
-	if now, err := os.ReadFile(path); err == nil && last.Path == path {
-		last.After = now
+	now, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	main := a.main()
+	main.mu.Lock()
+	defer main.mu.Unlock()
+	for i := len(main.changes) - 1; i >= 0; i-- { // another sub-agent may have changed another file since
+		if main.changes[i].Path == path {
+			main.changes[i].After = now
+			return
+		}
 	}
 }

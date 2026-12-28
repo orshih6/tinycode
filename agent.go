@@ -21,6 +21,7 @@ type Agent struct {
 	mcp      []Tool                 // all MCP tools, also those that are not loaded yet
 	jobs     *Jobs                  // commands in the background
 	planning bool                   // only reading is allowed, see plan.go
+	parent   *Agent                 // the agent that started this one; nil for the main agent
 
 	// messages is the only memory. The model remembers nothing between calls,
 	// so the whole list is sent every time.
@@ -31,7 +32,7 @@ type Agent struct {
 	answer  string   // the last text from the model
 	images  []string // for the next message, see image.go
 
-	mu      sync.Mutex   // for runs and changes: sub-agents can finish at the same time
+	mu      sync.Mutex   // for runs and changes: sub-agents work at the same time
 	runs    []ToolRun    // finished tool calls, for /expand
 	changes []Change     // file changes, for /undo
 	points  []Checkpoint // one for each request, for /rewind

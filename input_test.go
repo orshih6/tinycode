@@ -150,3 +150,20 @@ func TestSkillsAreInTheList(t *testing.T) {
 		t.Error("/help does not show the skill")
 	}
 }
+
+func TestTextLongerThanTheWindow(t *testing.T) {
+	var b strings.Builder
+	e := newEditor()
+	e.screen = newScreen(&b, false)
+	e.width, e.height = 10, 5
+	e.set(strings.Repeat("x", 200))
+	e.draw()
+	if rows := strings.Count(b.String(), "\r\n") + 1; rows > e.height-1 {
+		t.Errorf("%d rows in a window of %d", rows, e.height)
+	}
+	b.Reset()
+	e.finish()
+	if got := strings.Count(b.String(), "x"); got != 200 {
+		t.Errorf("only %d of 200 characters are left on the screen", got)
+	}
+}

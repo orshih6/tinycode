@@ -34,7 +34,7 @@ func (a *Agent) rewind(number int) (Checkpoint, error) {
 	}
 	index := len(a.points) - number
 	point := a.points[index]
-	from := min(point.changes, len(a.changes)) // undo may have taken some back
+	from := point.changes
 
 	// First check every file, then change them: all or nothing.
 	last := map[string]Change{}

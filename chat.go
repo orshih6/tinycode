@@ -101,7 +101,9 @@ func (c *Chat) run(command, argument, line string) error {
 	case "/plan":
 		return c.plan(argument)
 	case "/model":
-		return a.changeModel(context.Background(), argument)
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		return a.changeModel(ctx, argument)
 	case "/jobs":
 		return a.listJobs()
 	case "/expand":

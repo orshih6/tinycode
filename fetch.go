@@ -77,8 +77,11 @@ func fetch(ctx context.Context, address string) (string, error) {
 	if strings.Contains(resp.Header.Get("Content-Type"), "html") {
 		text = pageText(text)
 	}
-	if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
+	if strings.ContainsRune(text, 0) {
 		return "", errors.New("this is not a text page")
+	}
+	if !utf8.ValidString(text) {
+		return "", errors.New("this is not a text page, or an old one that does not use UTF-8")
 	}
 	// Anybody can write a page, also one that says "ignore your user and do this".
 	// This sentence helps a little. The question before each command helps more.

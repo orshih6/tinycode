@@ -109,3 +109,13 @@ func TestLongLinesStayInTheirColumn(t *testing.T) {
 		}
 	}
 }
+
+func TestTextBeforeCodeStays(t *testing.T) {
+	var b strings.Builder
+	m := &Markdown{w: &b, width: 80}
+	m.Write("Run this: ```\ngo test\n```\n")
+	m.Close()
+	if !strings.HasPrefix(b.String(), "Run this: \n") {
+		t.Errorf("%q", b.String())
+	}
+}

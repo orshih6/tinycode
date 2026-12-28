@@ -39,7 +39,7 @@ func loadHelpers(folders []string) ([]Helper, error) {
 				return nil, err
 			}
 			helper := Helper{Name: head["name"], Description: head["description"], Prompt: text, Model: head["model"]}
-			helper.Tools = strings.FieldsFunc(head["tools"], func(r rune) bool { return r == ',' || r == ' ' })
+			helper.Tools = strings.FieldsFunc(head["tools"], func(r rune) bool { return strings.ContainsRune(", []", r) })
 			helpers = slices.DeleteFunc(helpers, func(h Helper) bool { return h.Name == helper.Name })
 			helpers = append(helpers, helper)
 		}
@@ -94,6 +94,7 @@ func (a *Agent) delegate(ctx context.Context, name, task string) (string, error)
 	model.Name = cmp.Or(helper.Model, model.Name)
 
 	sub := &Agent{
+		parent:   a,
 		model:    &model,
 		settings: a.settings,
 		approver: a.approver,
@@ -111,9 +112,6 @@ func (a *Agent) delegate(ctx context.Context, name, task string) (string, error)
 	}
 	err = sub.Run(ctx, task)
 
-	a.mu.Lock()
-	a.changes = append(a.changes, sub.changes...) // so that you can undo them
-	a.mu.Unlock()
 	sub.screen.Note(fmt.Sprintf("the helper used %d tokens; we get back about %d", model.Context, len(sub.answer)/4))
 	return sub.answer, err
 }

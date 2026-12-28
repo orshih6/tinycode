@@ -51,7 +51,8 @@ type MCPServer struct {
 	meta   map[string]any // sent with every request to a new server; nil for an old one
 	ended  chan struct{}  // closed when the server's output has ended
 
-	mu      sync.Mutex
+	writing sync.Mutex // one message after the other
+	mu      sync.Mutex // for the two below
 	number  int
 	waiting map[string]chan mcpMessage // requests without an answer yet
 }
@@ -121,6 +122,7 @@ func newMCPServer(name string, config MCPConfig) (*MCPServer, error) {
 		s.cmd.Env = append(s.cmd.Env, key+"="+value)
 	}
 	s.cmd.Stderr = s.stderr
+	s.cmd.WaitDelay = time.Second // do not wait longer for a program that the server has left behind
 	// Own process group: Ctrl-C stops the current turn, not the servers.
 	s.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	var err error
@@ -173,7 +175,7 @@ func (s *MCPServer) greet(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	return s.send(mcpMessage{Method: "notifications/initialized"})
+	return s.send(ctx, mcpMessage{Method: "notifications/initialized"})
 }
 
 var notInNames = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
@@ -280,7 +282,9 @@ func (s *MCPServer) call(ctx context.Context, method string, params map[string]a
 		s.mu.Unlock()
 	}()
 
-	if err := s.send(mcpMessage{ID: json.RawMessage(id), Method: method, Params: params}); err != nil {
+	if err := s.send(ctx, mcpMessage{ID: json.RawMessage(id), Method: method, Params: params}); ctx.Err() != nil {
+		return nil, ctx.Err()
+	} else if err != nil {
 		return nil, fmt.Errorf("the server has stopped: %w", err)
 	}
 	select {
@@ -292,21 +296,32 @@ func (s *MCPServer) call(ctx context.Context, method string, params map[string]a
 	case <-s.ended:
 		return nil, errors.New("the server has stopped")
 	case <-ctx.Done():
-		_ = s.send(mcpMessage{Method: "notifications/cancelled", Params: map[string]any{"requestId": json.RawMessage(id)}})
+		go s.send(context.Background(), mcpMessage{Method: "notifications/cancelled", Params: map[string]any{"requestId": json.RawMessage(id)}})
 		return nil, ctx.Err()
 	}
 }
 
-func (s *MCPServer) send(m mcpMessage) error {
+// send writes one message. A server that does not read lets us wait, maybe forever,
+// so the writing happens on the side and ctx (Ctrl-C) can end the waiting.
+func (s *MCPServer) send(ctx context.Context, m mcpMessage) error {
 	m.Version = "2.0"
 	line, err := toJSON(m)
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, err = s.stdin.Write(append(line, '\n'))
-	return err
+	done := make(chan error, 1)
+	go func() {
+		s.writing.Lock()
+		defer s.writing.Unlock()
+		_, err := s.stdin.Write(append(line, '\n'))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // read gives each answer to the call that waits for it.
@@ -344,7 +359,7 @@ func (s *MCPServer) receive(m mcpMessage) {
 	if m.Method == "ping" {
 		reply = mcpMessage{ID: m.ID, Result: json.RawMessage("{}")}
 	}
-	_ = s.send(reply)
+	go s.send(context.Background(), reply) // on the side: the next answers must not wait for it
 }
 
 // stop closes the server's input, which tells it to end, and does not wait forever.

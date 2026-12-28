@@ -121,6 +121,13 @@ func (in *Input) Line(ctx context.Context, p Prompt) (string, bool) {
 				return "", false
 			}
 			in.pending = append(in.pending, keys...)
+			if string(in.pending) == "\x1b" { // Esc, or the first byte of an arrow key?
+				select {
+				case keys := <-in.keys:
+					in.pending = append(in.pending, keys...)
+				case <-time.After(30 * time.Millisecond):
+				}
+			}
 		}
 	}
 }
@@ -365,59 +372,57 @@ func nameWidth(commands []Command) int {
 // draw removes the old line and list and prints them again. Then it moves the
 // cursor back to its place in the line.
 func (e *Editor) draw() {
+	// First make the rows, because a long text can have more of them than the window.
+	rows, column := []string{""}, 0
+	part := "" // of the row, in one color
+	flush := func(color string) {
+		rows[len(rows)-1] += e.screen.style(color, part)
+		part = ""
+	}
+	put := func(r rune, color string) {
+		if column+runeWidth(r) > e.width {
+			flush(color)
+			rows, column = append(rows, ""), 0
+		}
+		part += string(r)
+		column += runeWidth(r)
+	}
+	for _, r := range e.prompt.Text {
+		put(r, e.prompt.Color)
+	}
+	flush(e.prompt.Color)
+	cursorRow, cursorColumn := 0, 0
+	for i, r := range append(slices.Clone(e.text), ' ') { // the space is room for the cursor
+		r = visible(r)
+		if column+runeWidth(r) > e.width {
+			flush(e.prompt.TypeColor)
+			rows, column = append(rows, ""), 0
+		}
+		if i == e.cursor {
+			cursorRow, cursorColumn = len(rows)-1, column
+		}
+		if i < len(e.text) {
+			put(r, e.prompt.TypeColor)
+		}
+	}
+	flush(e.prompt.TypeColor)
+	if hint := e.hint(); column+len(hint) < e.width {
+		rows[len(rows)-1] += e.screen.style(dim, hint)
+	}
+	if room := max(1, e.height-1); len(rows) > room { // show only the part around the cursor
+		first := max(0, min(cursorRow-room/2, len(rows)-room))
+		rows, cursorRow = rows[first:first+room], cursorRow-first
+	}
+	rows = append(rows, e.list(e.height-len(rows)-1)...)
+
 	var out strings.Builder
 	if e.row > 0 {
 		fmt.Fprintf(&out, "\x1b[%dA", e.row) // up
 	}
 	out.WriteString("\r\x1b[J") // to the start of the row, and clear everything below
-
-	row, column := 0, 0
-	put := func(r rune) {
-		if column+runeWidth(r) > e.width {
-			out.WriteString("\r\n")
-			row, column = row+1, 0
-		}
-		out.WriteRune(r)
-		column += runeWidth(r)
-	}
-	color, normal := func(string) {}, func() {}
-	if e.screen.color {
-		color = func(code string) { out.WriteString(code) }
-		normal = func() { out.WriteString(reset) }
-	}
-	color(e.prompt.Color)
-	for _, r := range e.prompt.Text {
-		put(r)
-	}
-	normal()
-	color(e.prompt.TypeColor)
-	cursorRow, cursorColumn := 0, 0
-	for i := 0; i <= len(e.text); i++ {
-		r := ' ' // after the text there must be room for the cursor
-		if i < len(e.text) {
-			r = visible(e.text[i])
-		}
-		if column+runeWidth(r) > e.width {
-			out.WriteString("\r\n")
-			row, column = row+1, 0
-		}
-		if i == e.cursor {
-			cursorRow, cursorColumn = row, column
-		}
-		if i < len(e.text) {
-			put(r)
-		}
-	}
-	normal()
-	if hint := e.hint(); column+len(hint) < e.width {
-		out.WriteString(e.screen.style(dim, hint))
-	}
-	for _, line := range e.list(e.height - row - 2) {
-		out.WriteString("\r\n" + line)
-		row++
-	}
-	if row > cursorRow {
-		fmt.Fprintf(&out, "\x1b[%dA", row-cursorRow)
+	out.WriteString(strings.Join(rows, "\r\n"))
+	if down := len(rows) - 1 - cursorRow; down > 0 {
+		fmt.Fprintf(&out, "\x1b[%dA", down)
 	}
 	out.WriteString("\r")
 	if cursorColumn > 0 {
@@ -475,7 +480,8 @@ func (e *Editor) finish() {
 		return
 	}
 	e.closed, e.cursor = true, len(e.text)
-	e.prompt.Commands = nil // no hint either
+	e.height = len(e.text) + 100 // all of it, also if it is longer than the window
+	e.prompt.Commands = nil      // no hint either
 	e.draw()
 	fmt.Fprint(e.screen.w, "\r\n")
 }

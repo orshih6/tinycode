@@ -56,7 +56,9 @@ func (m *Markdown) endLine() {
 	case strings.HasPrefix(strings.TrimSpace(m.word), "```"): // the signs themselves are not shown
 		m.diff = strings.HasSuffix(m.word, "diff")
 		m.fence, m.word = !m.fence, ""
-		if m.column > 0 { // spaces before the signs
+		if m.inLine { // text before the signs
+			fmt.Fprintln(m.w)
+		} else if m.column > 0 { // only spaces
 			fmt.Fprint(m.w, "\r\x1b[K")
 		}
 	case m.fence:
