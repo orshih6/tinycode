@@ -181,6 +181,9 @@ func (a *Agent) tryTool(ctx context.Context, screen *Screen, run *ToolRun, argum
 	}
 	if tool.Summary != nil {
 		summary = tool.Summary(args, run.Output)
+		if size := len(run.Output); size > maxOutput { // see truncate
+			summary += fmt.Sprintf(" (%d KB; the model gets only the start and the end, %d KB)", size/1000, maxOutput/1000)
+		}
 	}
 	if problems := a.afterHooks(ctx, tool.Name, args, arguments, run.Output); problems != "" {
 		run.Output += "\n" + problems

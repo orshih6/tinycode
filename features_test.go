@@ -653,8 +653,8 @@ func TestTryAgain(t *testing.T) {
 
 func TestModelByAPartOfItsName(t *testing.T) {
 	a, _ := newTestAgent(t, true)
-	a.model.known, a.model.Name = []ModelInfo{{ID: "x/cat-1"}, {ID: "x/cat-1:batch"}, {ID: "x/dog-1"}, {ID: "x/dog-2"}, {ID: "x/dog"}}, "old"
-	for _, c := range []struct{ name, want string }{{"dog-", "old"}, {"cat", "x/cat-1"}, {"x/dog", "x/dog"}, {"", "x/dog"}} {
+	a.model.known, a.model.Name = []ModelInfo{{ID: "x/cat-1"}, {ID: "x/cat-1:batch"}, {ID: "x/dog-1"}, {ID: "x/dog-2"}, {ID: "x/dog"}, {ID: "x/dog:tee"}}, "old"
+	for _, c := range []struct{ name, want string }{{"dog-", "old"}, {"cat", "x/cat-1"}, {"dog", "x/dog"}, {"x/dog-1", "x/dog-1"}, {"x/dog", "x/dog"}, {"", "x/dog"}} {
 		if err := a.changeModel(t.Context(), c.name); err != nil || a.model.Name != c.want {
 			t.Errorf("/model %s gives %s, %v", c.name, a.model.Name, err)
 		}

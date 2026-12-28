@@ -119,3 +119,12 @@ func TestTextBeforeCodeStays(t *testing.T) {
 		t.Errorf("%q", b.String())
 	}
 }
+
+func TestUserSeesThatOutputWasCut(t *testing.T) {
+	a, _ := newTestAgent(t, true)
+	put(t, "big", strings.Repeat(strings.Repeat("x", 99)+"\n", 500))
+	summary, err := a.tryTool(t.Context(), a.screen, &ToolRun{Name: "read"}, `{"path":"big"}`)
+	if err != nil || !strings.Contains(summary, "500 lines (50 KB; the model gets only") {
+		t.Errorf("%q, %v", summary, err)
+	}
+}

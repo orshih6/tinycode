@@ -166,7 +166,7 @@ Each step wins over the one before it. Lists, for example `allow` and `hooks`, a
 }
 ```
 
-- **`maxCost`** stops the loop when the chat has cost that many dollars, for example `0.5`. The last call can go a little over it. No limit if you leave it out.
+- **`maxCost`** stops the loop when the chat has cost that many dollars, for example `0.5`. The last call can go a little over it, and an answer that you stop with Ctrl-C is not counted, because the price comes at its end. No limit if you leave it out.
 - **`clearAt`** and **`compactAt`** are sizes in tokens; see [Context](docs/context.md).
 - **`apiKeyHelper`** is a command that prints your key, so the key is not in this file. `OPENROUTER_API_KEY` wins if it is set.
 - **`allow`** runs without asking, **`deny`** never runs, and everything else asks you. `deny` wins, even over `-yolo`.

@@ -93,6 +93,10 @@ func (a *Agent) changeModel(ctx context.Context, name string) error {
 			if strings.Contains(i.ID, strings.ToLower(name)) && !strings.HasSuffix(i.ID, ":batch") {
 				found = append(found, i)
 			}
+			if strings.HasSuffix(i.ID, "/"+strings.ToLower(name)) { // the full name, only without the company
+				found = []ModelInfo{i}
+				break
+			}
 		}
 		if len(found) == 0 {
 			return err
@@ -119,6 +123,7 @@ func (a *Agent) changeModel(ctx context.Context, name string) error {
 			a.points[i].messages = clean(a.points[i].messages)
 		}
 		a.model.Name = name
+		a.screen.Note("from now on this chat uses:")
 	}
 	a.screen.Print(info.String())
 	return nil

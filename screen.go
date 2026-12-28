@@ -68,12 +68,13 @@ func (s *Screen) style(code, text string) string {
 // A line that is too long goes on below, in the same column.
 func (s *Screen) block(head, rest, code, text string) {
 	s.stopWaiting()
+	room := s.width() - utf8.RuneCountInString(s.indent)
 	for _, line := range strings.Split(printable(text), "\n") {
 		color := code
 		if code == "diff" {
 			color = diffColor(line)
 		}
-		for _, row := range s.rows(line, head, rest) {
+		for _, row := range s.rows(line, head, rest, room) {
 			fmt.Fprintln(s.w, s.style(dim, s.indent)+head+s.style(color, row))
 			head = rest
 		}
@@ -82,8 +83,7 @@ func (s *Screen) block(head, rest, code, text string) {
 
 // rows cuts a line into parts that fit after head, or after rest. It cuts at a
 // space if it can, and leaves nothing out.
-func (s *Screen) rows(line, head, rest string) []string {
-	room := s.width() - utf8.RuneCountInString(s.indent)
+func (s *Screen) rows(line, head, rest string, room int) []string {
 	if !s.color || room < 40 {
 		return []string{line}
 	}

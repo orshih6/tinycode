@@ -111,6 +111,9 @@ func (in *Input) Line(ctx context.Context, p Prompt) (string, bool) {
 		e.draw()
 		select {
 		case <-ctx.Done():
+			if p.Commands != nil && len(e.text) > 0 {
+				e.prompt.Erase = true // Ctrl-C clears what you typed; do not let it look like it was sent
+			}
 			e.finish()
 			return string(e.text), false
 		case <-resized:

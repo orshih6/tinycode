@@ -91,19 +91,19 @@ It is **not free**: the helper's calls cost money too. For one small question it
 `delegate` in [subagent.go](../subagent.go). Here it is, shortened:
 
 ```go
-model := *a.model // a copy, because each list has its own size
+model := *a.model // a copy, because each list has its own size; the cost counter stays shared
 
 sub := &Agent{
+	parent:   a, // so that you can undo its changes
 	model:    &model,
 	settings: a.settings,
-	tools:    readTools(sub), // read and search, nothing else
 	approver: a.approver,
-	screen:   a.screen.Inside(), // moved to the right, with a line
+	screen:   screenOf(ctx, a.screen).Inside(), // moved to the right, with a line
 }
-err = sub.Run(ctx, task) // the same loop
+sub.tools, err = helper.pick(sub, a.mcp) // normally only read and search
 
-a.model.Cost = model.Cost // its cost is your cost
-return sub.answer, err    // only this goes into our list
+err = sub.Run(ctx, task) // the same loop
+return sub.answer, err   // only this goes into our list
 ```
 
 Three decisions:

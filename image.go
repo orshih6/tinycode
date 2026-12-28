@@ -107,7 +107,10 @@ func lookTool(a *Agent) Tool {
 		Params:        []Param{{Name: "path", Description: "Path of the image"}},
 		NeedsApproval: outside,
 		Run: func(ctx context.Context, args Args) (string, error) {
-			return "The image is in the next message.", a.addImage(ctx, args["path"])
+			if err := a.addImage(ctx, args["path"]); err != nil {
+				return "", err
+			}
+			return "The image is in the next message.", nil
 		},
 		Title: func(args Args) string { return shortPath(args["path"]) },
 	}
