@@ -24,6 +24,9 @@ type Model struct {
 	Context int // tokens in the conversation at the last call
 	Cached  int // how many of them the provider still had from the call before
 
+	Note  func(text string) // if set, gets messages for the user, for example "trying again"
+	known []ModelInfo       // all models, after we have asked for them
+
 	Show       func(text string) // if set, gets the text of every request and response
 	number     int               // of the current call
 	toolsShown bool
@@ -100,9 +103,8 @@ type Usage struct {
 	} `json:"prompt_tokens_details"`
 }
 
-// Call sends the conversation and returns the model's next message.
-// onText, if not nil, gets the text while it is being written.
-func (m *Model) Call(ctx context.Context, messages []json.RawMessage, tools []Tool, onText func(string)) (*Reply, error) {
+// callOnce makes one HTTP request. Call, in retry.go, calls it again if that can help.
+func (m *Model) callOnce(ctx context.Context, messages []json.RawMessage, tools []Tool, onText func(string)) (*Reply, error) {
 	request := Request{Model: m.Name, Stream: true, Messages: messages, Tools: toolSchemas(tools)}
 	body, err := toJSON(request)
 	if err != nil {
@@ -120,7 +122,10 @@ func (m *Model) Call(ctx context.Context, messages []json.RawMessage, tools []To
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			return nil, err // stopped, or no answer in 10 minutes
+		}
+		return nil, tryAgain{err, 0}
 	}
 	defer resp.Body.Close()
 	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
@@ -130,7 +135,11 @@ func (m *Model) Call(ctx context.Context, messages []json.RawMessage, tools []To
 	reply, usage, err := readStream(resp.Body, onText)
 	m.Meter.add(usage.Cost)
 	if err != nil {
-		return nil, fmt.Errorf("OpenRouter: %w", err)
+		err = fmt.Errorf("OpenRouter: %w", err)
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		return nil, tryAgain{err, 0}
 	}
 	if usage.InputTokens > 0 {
 		m.Context = usage.InputTokens + usage.OutputTokens
@@ -152,7 +161,11 @@ func (m *Model) readError(resp *http.Response) error {
 	if json.Unmarshal(data, &out) != nil || out.Error.Message == "" {
 		out.Error.Message = "no answer"
 	}
-	return fmt.Errorf("OpenRouter: %s: %s", resp.Status, out.Error.Message)
+	err = fmt.Errorf("OpenRouter: %s: %s", resp.Status, out.Error.Message)
+	if temporary(resp.StatusCode) || temporary(out.Error.Code) { // the status can be 200 also for an error
+		return tryAgain{err, retryAfter(resp.Header)}
+	}
+	return err
 }
 
 // showRequest shows what is sent. The key is in a header, so it is never shown.
@@ -190,7 +203,7 @@ func (m *Model) showJSON(title string, data []byte) {
 		pretty.Reset()
 		pretty.Write(data) // not JSON, for example an error page
 	}
-	m.Show(title + "\n" + pretty.String())
+	m.Show(title + "\n" + imageData.ReplaceAllString(pretty.String(), "$1…"))
 }
 
 // toJSON is json.Marshal, but keeps <, > and & readable.

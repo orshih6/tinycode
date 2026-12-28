@@ -26,12 +26,13 @@ import (
 // There are two kinds of servers. New ones (2026-07-28) want the version in every
 // request. Older ones want a greeting, "initialize", at the start. We can do both.
 const (
-	mcpNew     = "2026-07-28"
-	mcpOld     = "2025-11-25"
-	mcpStart   = time.Minute // npx may have to download the server first
-	mcpProbe   = 20 * time.Second
-	mcpCall    = 5 * time.Minute
-	mcpVersion = "io.modelcontextprotocol/protocolVersion"
+	mcpNew        = "2026-07-28"
+	mcpOld        = "2025-11-25"
+	mcpStart      = time.Minute // npx may have to download the server first
+	mcpProbe      = 20 * time.Second
+	mcpCall       = 5 * time.Minute
+	maxMCPSchemas = 6000 // bytes, about 1500 tokens
+	mcpVersion    = "io.modelcontextprotocol/protocolVersion"
 )
 
 // MCPConfig says how to start a server. It has the same form as in Claude Code.
@@ -113,7 +114,7 @@ func startMCP(configs map[string]MCPConfig, warn func(string)) (tools []Tool, st
 }
 
 func newMCPServer(name string, config MCPConfig) (*MCPServer, error) {
-	s := &MCPServer{name: name, stderr: &lastBytes{}, ended: make(chan struct{}), waiting: map[string]chan mcpMessage{}}
+	s := &MCPServer{name: name, stderr: &lastBytes{limit: 1000}, ended: make(chan struct{}), waiting: map[string]chan mcpMessage{}}
 	s.cmd = exec.Command(config.Command, config.Args...)
 	s.cmd.Env = os.Environ()
 	for key, value := range config.Env {
@@ -357,22 +358,65 @@ func (s *MCPServer) stop() {
 	_ = s.cmd.Wait()
 }
 
-// lastBytes keeps the end of what a server writes to stderr, for the error message.
+// offer adds the MCP tools to the agent. Every description is sent with every
+// request, so with many tools only their names are sent, and the model loads the
+// ones it needs. It is the same idea as a skill.
+func (a *Agent) offer(mcp []Tool) {
+	a.mcp = mcp
+	schemas, _ := toJSON(toolSchemas(mcp))
+	if len(schemas) <= maxMCPSchemas {
+		a.tools = append(a.tools, mcp...)
+		return
+	}
+	description := "Load tools before you can use them. These are available:"
+	for _, t := range mcp {
+		description += "\n- " + t.Name + ": " + oneLine(t.Description, 80)
+	}
+	a.tools = append(a.tools, Tool{
+		Name:          "load_tools",
+		Description:   description,
+		Params:        []Param{{Name: "names", Description: "Names of the tools you need now, with commas between them"}},
+		NeedsApproval: never,
+		Run:           func(_ context.Context, args Args) (string, error) { return a.loadTools(args["names"]) },
+		Title:         func(args Args) string { return args["names"] },
+	})
+}
+
+// loadTools puts tools into the list that is sent. This costs the provider's cache
+// once, because the tools stand before the messages.
+func (a *Agent) loadTools(names string) (string, error) {
+	var loaded []Tool
+	for _, name := range strings.FieldsFunc(names, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' }) {
+		tool, ok := findTool(a.mcp, name)
+		if !ok {
+			return "", fmt.Errorf("there is no tool named %q", name)
+		}
+		if _, have := findTool(append(a.tools, loaded...), name); !have {
+			loaded = append(loaded, tool)
+		}
+	}
+	a.tools = append(a.tools, loaded...)
+	a.model.toolsShown = false // so that /show prints the new list
+	return "You can call them now.", nil
+}
+
+// lastBytes keeps the end of what a program writes.
 type lastBytes struct {
-	mu   sync.Mutex
-	data []byte
+	limit int
+	mu    sync.Mutex
+	data  []byte
 }
 
 func (b *lastBytes) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.data = append(b.data, p...)
-	b.data = b.data[max(0, len(b.data)-1000):]
+	b.data = b.data[max(0, len(b.data)-b.limit):]
 	return len(p), nil
 }
 
 func (b *lastBytes) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return strings.TrimSpace(string(b.data))
+	return strings.TrimSpace(strings.ToValidUTF8(string(b.data), ""))
 }

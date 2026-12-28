@@ -122,12 +122,29 @@ func readTools() []Tool {
 func allTools(a *Agent) []Tool {
 	tools := append(readTools(),
 		Tool{
-			Name:          "bash",
-			Description:   "Run a shell command in the working directory and return stdout and stderr together. Each call is a new shell, so cd and variables do not carry over. Stops after 2 minutes. Use it to list files, run tests and use git.",
-			Params:        []Param{{Name: "command", Description: "The command to run"}},
+			Name:        "bash",
+			Description: "Run a shell command in the working directory and return stdout and stderr together. Each call is a new shell, so cd and variables do not carry over. Stops after 2 minutes. Use it to list files, run tests and use git.",
+			Params: []Param{
+				{Name: "command", Description: "The command to run"},
+				{Name: "background", Description: "true for a command that does not end, for example a web server. You get a number for the job tool. It is stopped when this program ends", Optional: true},
+			},
 			NeedsApproval: always,
-			Run:           func(ctx context.Context, args Args) (string, error) { return a.runBash(ctx, args["command"]) },
-			Title:         func(args Args) string { return args["command"] },
+			Run: func(ctx context.Context, args Args) (string, error) {
+				if args["background"] == "true" {
+					argv, err := a.settings.Sandbox.wrap("bash", "-c", args["command"])
+					if err != nil {
+						return "", err
+					}
+					return a.jobs.start(args["command"], argv)
+				}
+				return a.runBash(ctx, args["command"])
+			},
+			Title: func(args Args) string {
+				if args["background"] == "true" {
+					return args["command"] + " (in the background)"
+				}
+				return args["command"]
+			},
 		},
 		Tool{
 			Name:        "write",
@@ -190,6 +207,9 @@ func allTools(a *Agent) []Tool {
 				return strings.NewReplacer("[ ]", "☐", "[>]", "▶", "[x]", "✔").Replace(args["list"])
 			},
 		},
+		jobTool(a),
+		fetchTool(),
+		lookTool(a),
 		agentTool(a),
 	)
 	if len(a.skills) > 0 {
@@ -200,6 +220,9 @@ func allTools(a *Agent) []Tool {
 
 // readFile returns part of a file. If there is more, it says so at the end.
 func readFile(path, start, count string) (string, error) {
+	if isImage(path) {
+		return "", errors.New("this is an image; use the look tool")
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return "", err

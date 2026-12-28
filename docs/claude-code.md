@@ -41,14 +41,17 @@ How does [Claude Code](https://code.claude.com/docs) do the same things? This pa
 | [MCP](mcp.md) | Tools, from programs on your computer | Also servers on the web, and more than tools |
 | [Sandbox](sandbox.md) | Network on or off | A list of allowed websites |
 | Project you do not know | Shows what it wants to run, asks once | Asks if you trust the folder |
+| [MCP tools](mcp.md) only when needed | When the descriptions are long | Yes, it searches for them |
+| [Plan mode](plan.md) | `/plan` | Yes, with a key or `/plan` |
+| [Background commands](background.md) | The model must look | The model is told when a command ends |
+| [Images](web-and-images.md) | From files | Also pasted |
 
 ## What is still missing
 
-These would teach you something new:
+Not much that would teach you something new. Good exercises for your own changes:
 
-1. **Load MCP tools only when needed**: send the names, and the full descriptions later.
-2. **Commands in the background**, for example a web server that runs while the agent tests it.
-3. **Pictures**, so that the agent can see what a web page looks like.
-4. **A plan first**: the agent may only read until you have said yes to its plan.
+1. **Tell the model when a background command ends**, so that it does not have to look.
+2. **Search the web**, not only read one page.
+3. **Use the provider's own cache settings**, which some models need.
 
 Themes, plugins and editor extensions are left out on purpose. They are a lot of code, and they teach little about agents.

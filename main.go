@@ -5,9 +5,11 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 )
 
 const systemPrompt = `You are a coding agent working in the user's terminal.
@@ -54,6 +56,7 @@ func start(screen *Screen, model string, show, yolo, goOn bool, prompt string) e
 		approver: approver,
 		screen:   screen,
 		system:   buildSystemPrompt,
+		jobs:     &Jobs{},
 	}
 	if agent.skills, err = loadSkills(folders); err != nil {
 		return err
@@ -61,9 +64,23 @@ func start(screen *Screen, model string, show, yolo, goOn bool, prompt string) e
 	if agent.helpers, err = loadHelpers(folders); err != nil {
 		return err
 	}
-	mcpTools, stop := startMCP(settings.MCPServers, screen.Note)
+	agent.model.Note = screen.Note
+	mcpTools, stopMCP := startMCP(settings.MCPServers, screen.Note)
+	agent.tools = allTools(agent)
+	agent.offer(mcpTools)
+	stop := func() {
+		agent.jobs.stopAll()
+		stopMCP()
+	}
 	defer stop()
-	agent.tools = append(allTools(agent), mcpTools...)
+	closed := make(chan os.Signal, 1) // for example, you have closed the window
+	signal.Notify(closed, syscall.SIGTERM, syscall.SIGHUP)
+	go func() {
+		<-closed
+		stop()
+		input.restore()
+		os.Exit(1)
+	}()
 	if show {
 		agent.model.Show = screen.API
 	}

@@ -66,6 +66,8 @@ When tinycode asks "allow?", it first throws away all keys from before the quest
 | `matchCommands` | Which commands fit: first the same start, then anywhere in the name |
 | `draw` | The three steps above |
 
+`/` shows commands and `@` shows files. Both use the same list. For `@`, the names come from `git ls-files`, so files that git ignores are not in it.
+
 If the input is not a terminal, for example `echo hi | tinycode`, nothing of this is used, and it reads normal lines.
 
 Next: [Claude Code compared](claude-code.md)

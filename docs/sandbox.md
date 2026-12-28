@@ -96,4 +96,4 @@ Your answer is saved in `~/.tinycode/trusted.json`, together with the list. If t
 | `powers`: everything that needs your yes | [trust.go](../trust.go) |
 | `Trust.check`: ask, and remember the answer | [trust.go](../trust.go) |
 
-Next: [Typing](typing.md)
+Next: [Plan mode](plan.md)

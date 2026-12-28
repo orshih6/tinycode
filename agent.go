@@ -18,14 +18,18 @@ type Agent struct {
 	system   func() (string, error) // makes the first message: rules, instructions, memory
 	skills   []Skill                // instructions that are loaded only when needed
 	helpers  []Helper               // your own sub-agents
+	mcp      []Tool                 // all MCP tools, also those that are not loaded yet
+	jobs     *Jobs                  // commands in the background
+	planning bool                   // only reading is allowed, see plan.go
 
 	// messages is the only memory. The model remembers nothing between calls,
 	// so the whole list is sent every time.
 	messages []json.RawMessage
 
-	request string // the user's latest request, kept word for word by compact
-	todo    string // the plan, written by the todo tool and kept by compact
-	answer  string // the last text from the model
+	request string   // the user's latest request, kept word for word by compact
+	todo    string   // the plan, written by the todo tool and kept by compact
+	answer  string   // the last text from the model
+	images  []string // for the next message, see image.go
 
 	mu      sync.Mutex   // for runs and changes: sub-agents can finish at the same time
 	runs    []ToolRun    // finished tool calls, for /expand
@@ -77,6 +81,9 @@ func (a *Agent) Run(ctx context.Context, prompt string) error {
 		//    An error is a result too: the model reads it and tries something else.
 		for i, output := range a.runTools(ctx, reply.ToolCalls) {
 			a.add(Message{Role: "tool", ToolCallID: reply.ToolCalls[i].ID, Content: output})
+		}
+		if len(a.images) > 0 {
+			a.addWithImages("Here is what you wanted to look at.")
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -131,6 +138,9 @@ func (a *Agent) tryTool(ctx context.Context, screen *Screen, run *ToolRun, argum
 	}
 	tool, ok := findTool(a.tools, run.Name)
 	if !ok {
+		if _, later := findTool(a.mcp, run.Name); later {
+			return "", fmt.Errorf("first load %s with load_tools", run.Name)
+		}
 		return "", fmt.Errorf("there is no tool named %q", run.Name)
 	}
 	args, err := tool.parse(arguments)
@@ -142,6 +152,10 @@ func (a *Agent) tryTool(ctx context.Context, screen *Screen, run *ToolRun, argum
 	if a.settings.denies(tool.Name, run.Detail) {
 		screen.Tool(tool, args, nil)
 		return "", errors.New("settings.json does not allow this")
+	}
+	if err := a.checkPlan(tool.Name); err != nil {
+		screen.Tool(tool, args, nil)
+		return "", err
 	}
 	if err := a.settings.Sandbox.check(tool.Name, args); err != nil {
 		screen.Tool(tool, args, nil)

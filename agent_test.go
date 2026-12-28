@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // newTestAgent returns an agent whose model gives the scripted answers in order.
@@ -19,6 +20,7 @@ func newTestAgent(t *testing.T, allow bool, answers ...string) (a *Agent, sent *
 	t.Helper()
 	t.Chdir(t.TempDir())
 	t.Setenv("HOME", t.TempDir())
+	retryWaits = []time.Duration{0, 0, 0}
 	sent = &[]string{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct{ Messages json.RawMessage }
@@ -48,6 +50,7 @@ func newTestAgent(t *testing.T, allow bool, answers ...string) (a *Agent, sent *
 		settings: Settings{MaxSteps: 5, ClearAt: 1000, CompactAt: 1000},
 		approver: &Approver{input: &Input{screen: screen, lines: noInput}, yolo: allow},
 		screen:   screen,
+		jobs:     &Jobs{},
 	}
 	a.tools = allTools(a)
 	a.system = func() (string, error) { return "THE SYSTEM PROMPT", nil }
@@ -131,7 +134,8 @@ func TestToolErrorsGoBackToTheModel(t *testing.T) {
 }
 
 func TestErrorInsideStatus200(t *testing.T) {
-	a, _ := newTestAgent(t, true, `{"error":{"code":429,"message":"slow down"}}`)
+	busy := `{"error":{"code":429,"message":"slow down"}}`
+	a, _ := newTestAgent(t, true, busy, busy, busy, busy) // one try and three more
 	if err := a.Run(t.Context(), "go"); err == nil || !strings.Contains(err.Error(), "slow down") {
 		t.Errorf("err = %v", err)
 	}

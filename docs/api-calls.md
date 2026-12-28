@@ -202,4 +202,26 @@ for step := 0; step < a.settings.MaxSteps; step++ {
 }
 ```
 
+## When a call fails
+
+Providers are often busy for a few seconds. One such moment should not stop a task of 40 steps. So [retry.go](../retry.go) tries again, after 2, 5 and 15 seconds:
+
+```text
+  [OpenRouter: 429 Too Many Requests: slow down; trying again in 2s]
+```
+
+| Problem | Try again? |
+|---|---|
+| Too many requests (429), the server has a problem (5xx), the connection broke | Yes |
+| Wrong key (401), no money (402), bad request (400) | No: it would fail again |
+| The answer broke in the middle, and you have seen a part of it | No: you would see that part twice |
+
+Why wait longer each time? If the server has too much work, thousands of programs that try again at once make it worse.
+
+## Another model in the same chat
+
+`/model haiku-5` changes the model, and the chat goes on. This is possible because **the chat is in our list, not in the model**. The new model gets the same messages and continues, as if it had written them.
+
+Two things must go: the old model's saved reasoning (only that model can read it), and [images](web-and-images.md) if the new one cannot see. And the new model has nothing in its cache, so the next request costs the full price. The code is in [models.go](../models.go).
+
 Next: [Tools](tools.md)

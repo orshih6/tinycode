@@ -75,6 +75,29 @@ func TestEditorKeys(t *testing.T) {
 	}
 }
 
+func TestFileList(t *testing.T) {
+	files := []string{"docs/main.md", "main.go", "remain.txt", "x/other.go"}
+	for _, c := range []struct {
+		keys, want string
+		sent       bool
+	}{
+		{"see @main.g\r", "see @main.go ", false}, // Enter first chooses the file
+		{"see @main.g\r\r", "see @main.go ", true},
+		{"see @main.go\r", "see @main.go", true}, // the full name is there already
+		{"/plan fix @oth\t", "/plan fix @x/other.go ", false},
+		{"/plan fix @oth\r", "/plan fix @x/other.go ", false},
+		{"@main\x1b[B\x1b[B\t", "@remain.txt ", false},
+		{"me@example.com\r", "me@example.com", true},
+		{"@nothing\r", "@nothing", true},
+	} {
+		e := newEditor()
+		e.prompt.Files = func() []string { return files }
+		if got := typeKeys(t, e, c.keys); string(e.text) != c.want || (got == submitted) != c.sent {
+			t.Errorf("%q gives %q, sent %v", c.keys, string(e.text), got == submitted)
+		}
+	}
+}
+
 func TestKeysThatArriveInPieces(t *testing.T) {
 	for _, half := range []string{"\x1b[", "\x1b[1;", "\x1b[200~text", "\xd1"} {
 		if _, size := nextKey([]byte(half)); size != 0 {

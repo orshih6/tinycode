@@ -19,6 +19,9 @@ type Command struct{ Name, Args, About string }
 var commands = []Command{
 	{"/help", "", "list the commands"},
 	{"/show", "", "show or hide the text of every API call"},
+	{"/plan", "[task]", "make a plan first; nothing changes until you say yes"},
+	{"/model", "[name]", "show or change the model"},
+	{"/jobs", "", "show the commands in the background"},
 	{"/expand", "[n]", "show a tool call in full"},
 	{"/undo", "", "take back the last file change"},
 	{"/rewind", "[n]", "go back to before one of your requests, or list them"},
@@ -95,6 +98,12 @@ func (c *Chat) run(command, argument, line string) error {
 			a.screen.Note("[API calls are hidden]")
 		}
 		return nil
+	case "/plan":
+		return c.plan(argument)
+	case "/model":
+		return a.changeModel(context.Background(), argument)
+	case "/jobs":
+		return a.listJobs()
 	case "/expand":
 		return a.expand(argument)
 	case "/undo":
@@ -149,7 +158,7 @@ func (a *Agent) newChat() error {
 	if err != nil {
 		return err
 	}
-	a.messages, a.request, a.todo, a.answer = nil, "", "", ""
+	a.messages, a.request, a.todo, a.answer, a.images = nil, "", "", "", nil
 	a.runs, a.changes, a.points, a.session, a.title = nil, nil, nil, "", ""
 	a.model.Context, a.model.Cached = 0, 0
 	a.add(Message{Role: "system", Content: system})
@@ -166,6 +175,9 @@ func (a *Agent) askWith(title, prompt string) error {
 		a.title = title
 	}
 	return a.turn(func(ctx context.Context) error {
+		if err := a.attach(ctx, prompt); err != nil {
+			return err
+		}
 		err := a.Run(ctx, prompt)
 		if ctx.Err() != nil {
 			a.add(Message{Role: "user", Content: stoppedNote})
@@ -244,7 +256,7 @@ func (c *Chat) readPrompt() (string, bool) {
 	fmt.Fprintln(c.agent.screen.w)
 	for {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-		line, ok := c.input.Line(ctx, Prompt{Text: "> ", Color: you, TypeColor: you, Commands: c.agent.commands()})
+		line, ok := c.input.Line(ctx, Prompt{Text: "> ", Color: you, TypeColor: you, Commands: c.agent.commands(), Files: projectFiles})
 		stopped := ctx.Err() != nil
 		stop()
 		if ok || !stopped || line == "" {

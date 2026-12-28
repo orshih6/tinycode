@@ -27,14 +27,16 @@ type Input struct {
 	keys    <-chan []byte // a terminal
 	pending []byte        // keys that nobody has used yet
 	history []string
+	before  string // the terminal's own settings, while we have changed them
 }
 
 // Prompt is one question to the user.
 type Prompt struct {
 	Text, Color string
-	TypeColor   string    // for what the user types
-	Commands    []Command // shown in a list after "/"
-	Fresh       bool      // ignore keys from before the question: nobody can say yes too early
+	TypeColor   string          // for what the user types
+	Commands    []Command       // shown in a list after "/"
+	Files       func() []string // shown in a list after "@"
+	Fresh       bool            // ignore keys from before the question: nobody can say yes too early
 }
 
 func newInput(screen *Screen) *Input {
@@ -71,7 +73,8 @@ func (in *Input) Line(ctx context.Context, p Prompt) (string, bool) {
 	if _, err := stty("-icanon", "-echo", "-iexten", "-ixon", "min", "1", "time", "0", "susp", "undef"); err != nil {
 		return "", false
 	}
-	defer stty(before)
+	in.before = before
+	defer in.restore()
 	fmt.Fprint(in.screen.w, "\x1b[?2004h") // mark pasted text, so that its line ends are not "Enter"
 	defer fmt.Fprint(in.screen.w, "\x1b[?2004l")
 	resized := make(chan os.Signal, 1)
@@ -120,6 +123,13 @@ func (in *Input) Line(ctx context.Context, p Prompt) (string, bool) {
 	}
 }
 
+// restore gives the terminal back as it was.
+func (in *Input) restore() {
+	if in.before != "" {
+		_, _ = stty(in.before)
+	}
+}
+
 func (in *Input) forgetKeys() {
 	in.pending = nil
 	for {
@@ -148,6 +158,7 @@ type Editor struct {
 	at       int    // place in the history; its end is the new line
 	draft    []rune // the new line, while you look at older ones
 	row      int    // where the cursor is, counted from the first row
+	files    []string
 }
 
 type outcome int
@@ -166,13 +177,20 @@ func (e *Editor) press(k Key) outcome {
 		e.replace(e.cursor, e.cursor, []rune(k.Text))
 	case "enter":
 		if open && len(matches) > 0 {
-			e.set(matches[e.selected].Name)
+			_, word := e.word()
+			if strings.HasPrefix(word, "@") && word != matches[e.selected].Name {
+				e.choose(matches[e.selected]) // a file is only a part of the line
+				return typing
+			}
+			if strings.HasPrefix(word, "/") {
+				e.set(matches[e.selected].Name)
+			}
 		}
 		e.closed = true
 		return submitted
 	case "tab":
 		if open && len(matches) > 0 {
-			e.set(matches[e.selected].Name + " ")
+			e.choose(matches[e.selected])
 		}
 	case "escape":
 		e.closed = true
@@ -240,6 +258,21 @@ func (e *Editor) replace(start, end int, text []rune) {
 	e.selected, e.closed = 0, false
 }
 
+// choose puts the name in the place of what you have typed of it.
+func (e *Editor) choose(c Command) {
+	start, _ := e.word()
+	e.replace(start, e.cursor, []rune(c.Name+" "))
+}
+
+// word returns the word before the cursor and where it starts.
+func (e *Editor) word() (int, string) {
+	start := e.cursor
+	for start > 0 && e.text[start-1] != ' ' && e.text[start-1] != '\n' {
+		start--
+	}
+	return start, string(e.text[start:e.cursor])
+}
+
 func (e *Editor) set(text string) {
 	e.replace(0, len(e.text), []rune(text))
 }
@@ -265,6 +298,13 @@ func (e *Editor) browse(step int) {
 // matches returns the commands for the list, and whether the list is open.
 func (e *Editor) matches() ([]Command, bool) {
 	text := string(e.text)
+	if _, word := e.word(); !e.closed && e.prompt.Files != nil && strings.HasPrefix(word, "@") {
+		if e.files == nil {
+			e.files = e.prompt.Files()
+		}
+		found := matchFiles(e.files, word[1:])
+		return found, len(found) > 0
+	}
 	if e.closed || e.prompt.Commands == nil || !strings.HasPrefix(text, "/") || strings.ContainsAny(text[1:], "/ \n") {
 		return nil, false
 	}
@@ -288,6 +328,23 @@ func matchCommands(commands []Command, text string) []Command {
 		}
 	}
 	return slices.Concat(groups...)
+}
+
+// matchFiles puts files whose own name starts with the text first, then paths
+// that have it somewhere inside.
+func matchFiles(files []string, text string) []Command {
+	text = strings.ToLower(text)
+	var first, second []Command
+	for _, file := range files {
+		path := strings.ToLower(file)
+		switch {
+		case strings.HasPrefix(path[strings.LastIndex(path, "/")+1:], text) || strings.HasPrefix(path, text):
+			first = append(first, Command{Name: "@" + file})
+		case strings.Contains(path, text):
+			second = append(second, Command{Name: "@" + file})
+		}
+	}
+	return append(first, second...)
 }
 
 // nameWidth is the width of the column with the names.

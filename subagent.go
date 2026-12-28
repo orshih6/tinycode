@@ -99,8 +99,10 @@ func (a *Agent) delegate(ctx context.Context, name, task string) (string, error)
 		approver: a.approver,
 		screen:   screenOf(ctx, a.screen).Inside(),
 		skills:   a.skills,
+		jobs:     a.jobs,
+		planning: a.planning,
 	}
-	if sub.tools, err = helper.pick(sub, a.tools); err != nil {
+	if sub.tools, err = helper.pick(sub, a.mcp); err != nil {
 		return "", err
 	}
 	sub.system = func() (string, error) { return helper.Prompt + "\n\nWorking directory: " + wd, nil }
@@ -117,16 +119,11 @@ func (a *Agent) delegate(ctx context.Context, name, task string) (string, error)
 }
 
 // pick returns the tools of the helper. Tools that change things still ask you.
-func (h Helper) pick(sub *Agent, main []Tool) ([]Tool, error) {
+func (h Helper) pick(sub *Agent, mcp []Tool) ([]Tool, error) {
 	if len(h.Tools) == 0 {
 		return readTools(), nil
 	}
-	all := allTools(sub)
-	for _, t := range main {
-		if t.Schema != nil { // MCP tools do not belong to one agent
-			all = append(all, t)
-		}
-	}
+	all := append(allTools(sub), mcp...)
 	var picked []Tool
 	for _, name := range h.Tools {
 		tool, ok := findTool(all, name)

@@ -18,6 +18,7 @@ import (
 // readStream shows the text as it arrives and joins the pieces into one message.
 
 type apiError struct {
+	Code    int    `json:"code"`
 	Message string `json:"message"`
 }
 

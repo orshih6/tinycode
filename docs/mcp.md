@@ -92,14 +92,36 @@ In July 2026 the protocol changed. Before, a client had to send a greeting (`ini
 
 ## Tools are not free
 
-The description of every tool is sent with **every** request. This is the first request of two runs with a small question:
+The description of every tool is sent with **every** request. This one server has 23 tools. With a small question, the first request was:
 
-| | Tools | Input tokens |
+| | Tools sent | Input tokens |
 |---|---|---|
 | Without MCP | 9 | 1,387 |
-| With this one server | 32 | 5,072 |
+| All 23 tools of the server | 32 | 5,072 |
 
-About 3,700 tokens more, before you have asked anything. So add only the servers that you use. Bigger agents have a trick for this: they send only the names, and load the rest when it is needed. It is the same idea as [skills](skills.md).
+About 3,700 tokens more, before you have asked anything.
+
+So when the descriptions are long (more than 6 KB), tinycode sends only the **names**, inside one tool called `load_tools`:
+
+```json
+{
+  "name": "load_tools",
+  "description": "Load tools before you can use them. These are available:\n- mcp__everything__echo: Echoes back the input string\n- mcp__everything__get-sum: Returns the sum of two numbers\n- ..."
+}
+```
+
+The model loads what it needs, and calls it in the next step:
+
+```json
+{ "name": "load_tools", "arguments": "{\"names\": \"mcp__everything__get-sum\"}" }
+```
+```json
+{ "name": "mcp__everything__get-sum", "arguments": "{\"a\":17,\"b\":25}" }
+```
+
+The same question then started with **2,383** tokens. (tinycode itself had three more tools by then, so the real saving is a little larger.)
+
+It is the same idea as [skills](skills.md): a short list first, the details only when needed. The price is one more step. And when the tool list changes, the provider's [cache](context.md) is lost once.
 
 ## Safety
 
@@ -109,8 +131,8 @@ About 3,700 tokens more, before you have asked anything. So add only the servers
 
 ## The code
 
-[mcp.go](../mcp.go). In this order: `startMCP`, `greet`, `tools`, `use`, and `call`, which sends a request and waits for the answer.
+[mcp.go](../mcp.go). In this order: `startMCP`, `greet`, `tools`, `use`, and `call`, which sends a request and waits for the answer. `offer` and `loadTools` send only the names.
 
-What is left out: servers on the web (only programs on your computer work), pictures, and servers that ask you something in the middle of a call.
+What is left out: servers on the web (only programs on your computer work), pictures from a server, and servers that ask you something in the middle of a call.
 
 Next: [Sandbox](sandbox.md)

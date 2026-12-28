@@ -141,7 +141,7 @@ func (s Sandbox) check(tool string, args Args) error {
 			return nil
 		}
 		fallthrough
-	case "read":
+	case "read", "look":
 		folders, err := tinycodeFolders()
 		if err != nil {
 			return err
@@ -158,6 +158,11 @@ func (s Sandbox) check(tool string, args Args) error {
 		if insideWorkdir(path) {
 			return nil
 		}
+	case "fetch":
+		if !s.Network {
+			return errors.New("the sandbox has no network")
+		}
+		return nil
 	default:
 		return nil
 	}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -368,5 +370,200 @@ func TestMCP(t *testing.T) {
 		if _, err := tools[0].Run(t.Context(), Args{"json": "{}"}); err == nil {
 			t.Error("a stopped server answered")
 		}
+	}
+}
+
+// answers is a chat whose user gives these answers.
+func answers(a *Agent, lines ...string) *Chat {
+	input := make(chan string, len(lines))
+	for _, line := range lines {
+		input <- line
+	}
+	close(input)
+	return &Chat{agent: a, input: &Input{screen: a.screen, lines: input}}
+}
+
+func TestPlanChangesNothingBeforeYes(t *testing.T) {
+	write := callAnswer("write", map[string]string{"path": "f", "content": "x"})
+	a, sent := newTestAgent(t, true, write, textAnswer("the plan", 5), textAnswer("better plan", 5), write, doneAnswer)
+	exists := func() bool { _, err := os.Stat("f"); return err == nil }
+	a.tools = append(a.tools, Tool{Name: "unused"})
+	if err := answers(a, "use another file", "y").run("/plan", "make f", "/plan make f"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains((*sent)[1], "plan mode") || !strings.Contains((*sent)[2], "use another file") {
+		t.Error("the tool was not refused, or the change was not sent")
+	}
+	if !exists() || a.planning {
+		t.Error("the plan was not done after yes")
+	}
+
+	a, sent = newTestAgent(t, true, write, textAnswer("the plan", 5))
+	if err := answers(a, "n").run("/plan", "make f", ""); err != nil || exists() || a.planning || len(*sent) != 2 {
+		t.Errorf("after no: %v, planning %v", err, a.planning)
+	}
+}
+
+func TestJobs(t *testing.T) {
+	a, _ := newTestAgent(t, true)
+	bash, _ := findTool(a.tools, "bash")
+	job, _ := findTool(a.tools, "job")
+	out, err := bash.Run(t.Context(), Args{"command": "echo ready; sleep 60 & sleep 60", "background": "true"})
+	if err != nil || !strings.Contains(out, "job 1 is running") || !strings.Contains(out, "ready") {
+		t.Fatalf("%q, %v", out, err)
+	}
+	if out, _ := bash.Run(t.Context(), Args{"command": "echo bad; exit 3", "background": "true"}); !strings.Contains(out, "has ended (exit status 3)") {
+		t.Errorf("an early error is not shown: %q", out)
+	}
+	if out, err := job.Run(t.Context(), Args{"id": "1", "stop": "true"}); err != nil || !strings.Contains(out, "has ended") {
+		t.Errorf("%q, %v", out, err)
+	}
+	if _, err := job.Run(t.Context(), Args{"id": "9"}); err == nil {
+		t.Error("there is no job 9")
+	}
+	a.jobs.stopAll()
+}
+
+func TestAttach(t *testing.T) {
+	a, sent := newTestAgent(t, true, doneAnswer, doneAnswer)
+	put(t, "a.txt", "TEXT OF A")
+	put(t, "secret", "HIDDEN")
+	home, _ := os.UserHomeDir()
+	put(t, home+"/out.txt", "OUTSIDE")
+	a.settings.Permissions.Deny = nil
+	if err := a.ask("explain @a.txt, and @a.txt and @" + home + "/out.txt and me@a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count((*sent)[0], "TEXT OF A") != 1 || strings.Contains((*sent)[0], "OUTSIDE") {
+		t.Errorf("sent: %s", (*sent)[0])
+	}
+	a.settings.Permissions.Deny = []string{"read"}
+	if err := a.ask("explain @secret"); err != nil || strings.Contains((*sent)[1], "HIDDEN") {
+		t.Error("a denied file was attached", err)
+	}
+}
+
+var onePixel = "\x89PNG\r\n\x1a\n" + strings.Repeat("x", 100)
+
+func TestImages(t *testing.T) {
+	a, sent := newTestAgent(t, true, callAnswer("look", map[string]string{"path": "p.png"}), doneAnswer, doneAnswer, doneAnswer)
+	put(t, "p.png", onePixel)
+	eyes, blind := ModelInfo{ID: "eyes"}, ModelInfo{ID: "blind"}
+	eyes.Architecture.Input = []string{"text", "image"}
+	a.model.known, a.model.Name = []ModelInfo{eyes, blind}, "eyes"
+	var shown strings.Builder
+	a.model.Show = func(s string) { shown.WriteString(s) }
+	if err := a.Run(t.Context(), "look at p.png"); err != nil {
+		t.Fatal(err)
+	}
+	result, image := strings.Index((*sent)[1], `"role":"tool"`), strings.Index((*sent)[1], "data:image/png;base64,")
+	if result < 0 || image < result {
+		t.Errorf("the image must come after the tool result: %s", (*sent)[1])
+	}
+	if strings.Contains(shown.String(), strings.Repeat("eHh4", 10)) {
+		t.Error("/show prints the whole image")
+	}
+	if err := a.ask("and @p.png"); err != nil || strings.Count((*sent)[2], "data:image") != 2 {
+		t.Errorf("not attached: %v", err)
+	}
+	if err := a.changeModel(t.Context(), "blind"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ask("again"); err != nil || strings.Contains((*sent)[3], "data:image") || strings.Contains((*sent)[3], "keep me") {
+		t.Error("the new model gets images or the other model's reasoning", err)
+	}
+	if err := a.addImage(t.Context(), "p.png"); err == nil {
+		t.Error("a model that cannot see got an image")
+	}
+}
+
+func TestLoadToolsOnlyWhenNeeded(t *testing.T) {
+	a, sent := newTestAgent(t, true,
+		callAnswer("mcp__x__t1", nil),
+		callAnswer("load_tools", map[string]string{"names": "mcp__x__t1, mcp__x__t2"}),
+		callAnswer("mcp__x__t1", nil), doneAnswer)
+	var many []Tool
+	for i := range 30 {
+		many = append(many, Tool{
+			Name: fmt.Sprintf("mcp__x__t%d", i), Description: strings.Repeat("long ", 100), Schema: json.RawMessage(`{"type":"object"}`),
+			NeedsApproval: always, Title: func(Args) string { return "" },
+			Run: func(context.Context, Args) (string, error) { return "IT RAN", nil },
+		})
+	}
+	before := len(a.tools)
+	a.offer(many)
+	if len(a.tools) != before+1 {
+		t.Fatalf("%d tools were added", len(a.tools)-before)
+	}
+	if err := a.Run(t.Context(), "go"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains((*sent)[1], "first load") || !strings.Contains((*sent)[3], "IT RAN") || len(a.tools) != before+3 {
+		t.Errorf("%d tools, last request %s", len(a.tools), (*sent)[3])
+	}
+	b, _ := newTestAgent(t, true)
+	if b.offer(many[:2]); len(b.tools) != before+2 {
+		t.Error("a few tools must be sent directly")
+	}
+}
+
+func TestFetch(t *testing.T) {
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("OTHER")) }))
+	defer other.Close()
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			http.Redirect(w, r, "/page", http.StatusFound)
+		case "/page":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Write([]byte("<html><style>p{}</style><script>var x='<p>no'</script><h1>Title</h1><p>a &lt; b<br>c</p></html>"))
+		case "/away":
+			http.Redirect(w, r, other.URL, http.StatusFound)
+		case "/image":
+			w.Write([]byte(onePixel + "\x00"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer site.Close()
+	if text, err := fetch(t.Context(), site.URL); err != nil || !strings.HasSuffix(text, "\n\nTitle\na < b\nc") {
+		t.Errorf("%q, %v", text, err)
+	}
+	for _, address := range []string{site.URL + "/away", site.URL + "/image", site.URL + "/missing", "file:///etc/hosts", "nonsense"} {
+		if text, err := fetch(t.Context(), address); err == nil {
+			t.Errorf("%s: %q", address, text)
+		}
+	}
+}
+
+func TestTryAgain(t *testing.T) {
+	busy := `{"error":{"code":503,"message":"busy"}}`
+	a, sent := newTestAgent(t, true, busy, `data: {"choices":[{"delta":{}}]}`, doneAnswer)
+	notes := 0
+	a.model.Note = func(string) { notes++ }
+	if err := a.Run(t.Context(), "go"); err != nil || len(*sent) != 3 || notes != 2 {
+		t.Errorf("%v after %d calls, %d notes", err, len(*sent), notes)
+	}
+	for name, answer := range map[string]string{
+		"a wrong key":              `{"error":{"code":401,"message":"no"}}`,
+		"text that is shown twice": `data: {"choices":[{"delta":{"content":"Hel"}}]}`,
+	} {
+		a, sent := newTestAgent(t, true, answer)
+		if err := a.Run(t.Context(), "go"); err == nil || len(*sent) != 1 {
+			t.Errorf("%s: %v after %d calls", name, err, len(*sent))
+		}
+	}
+}
+
+func TestModelByAPartOfItsName(t *testing.T) {
+	a, _ := newTestAgent(t, true)
+	a.model.known, a.model.Name = []ModelInfo{{ID: "x/cat-1"}, {ID: "x/cat-1:batch"}, {ID: "x/dog-1"}, {ID: "x/dog-2"}, {ID: "x/dog"}}, "old"
+	for _, c := range []struct{ name, want string }{{"dog-", "old"}, {"cat", "x/cat-1"}, {"x/dog", "x/dog"}, {"", "x/dog"}} {
+		if err := a.changeModel(t.Context(), c.name); err != nil || a.model.Name != c.want {
+			t.Errorf("/model %s gives %s, %v", c.name, a.model.Name, err)
+		}
+	}
+	if a.changeModel(t.Context(), "bird") == nil {
+		t.Error("there is no bird")
 	}
 }

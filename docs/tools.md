@@ -8,7 +8,7 @@
 flowchart TD
     A["Model: tool call<br/>name + arguments"] --> B["1. Find the tool"]
     B --> C["2. Check the arguments"]
-    C --> D{"3. Forbidden by deny,<br/>the sandbox or a hook?"}
+    C --> D{"3. Forbidden by deny, plan mode,<br/>the sandbox or a hook?"}
     D -->|yes| X["error"]
     D -->|no| E{"4. Is it safe, or<br/>already allowed?"}
     E -->|yes| G["5. Run it"]
@@ -27,7 +27,10 @@ Every way ends in the same place: **the model always gets a result, also when it
 |---|---|---|
 | `read` | Reads a file, or a part of it | Only outside the project |
 | `search` | Finds text in files | Only outside the project |
-| `bash` | Runs a command | Yes |
+| `bash` | Runs a command, also in the [background](background.md) | Yes |
+| `job` | Shows or stops a command in the background | No |
+| `fetch` | Reads a [web page](web-and-images.md) | Yes |
+| `look` | Looks at an [image](web-and-images.md) | Only outside the project |
 | `write`, `edit` | Create or change a file | Yes |
 | `remember` | Saves a fact, see [Memory](memory.md) | Yes |
 | `todo` | Writes down a plan | No |

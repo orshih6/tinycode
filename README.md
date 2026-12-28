@@ -54,14 +54,17 @@ sequenceDiagram
 | Part | What it does | Code | Explained |
 |---|---|---|---|
 | **Loop** | Calls the model until it stops asking for tools | [agent.go](agent.go) | [API calls](docs/api-calls.md) |
-| **Model** | One HTTP request; the answer comes in pieces | [model.go](model.go), [stream.go](stream.go) | [Streaming](docs/streaming.md) |
-| **Tools** | `read`, `search`, `bash`, `write`, `edit`, `remember`, `todo`, `agent`, `skill` | [tools.go](tools.go), [search.go](search.go), [undo.go](undo.go), [rewind.go](rewind.go) | [Tools](docs/tools.md) |
+| **Model** | One HTTP request; the answer comes in pieces; tries again if the provider is busy | [model.go](model.go), [stream.go](stream.go), [retry.go](retry.go), [models.go](models.go) | [Streaming](docs/streaming.md) |
+| **Tools** | `read`, `search`, `bash`, `write`, `edit`, `remember`, `todo`, `agent`, `skill`, `job`, `fetch`, `look` | [tools.go](tools.go), [search.go](search.go), [undo.go](undo.go), [rewind.go](rewind.go) | [Tools](docs/tools.md) |
 | **Context** | Keeps the message list small | [context.go](context.go) | [Context](docs/context.md) |
 | **Memory** | Facts and saved chats | [memory.go](memory.go), [session.go](session.go) | [Memory](docs/memory.md) |
 | **Sub-agents** | Helpers with their own message list, also several at the same time | [subagent.go](subagent.go) | [Sub-agents](docs/subagents.md) |
 | **Hooks** | Your commands, before and after a tool | [hooks.go](hooks.go) | [Hooks](docs/hooks.md) |
 | **Skills** | Instructions that are loaded only when needed | [skills.go](skills.go) | [Skills](docs/skills.md) |
 | **MCP** | Tools from other programs | [mcp.go](mcp.go) | [MCP](docs/mcp.md) |
+| **Plan mode** | It only reads until you say yes | [plan.go](plan.go) | [Plan mode](docs/plan.md) |
+| **Background** | Commands that do not end, for example a web server | [jobs.go](jobs.go) | [Background](docs/background.md) |
+| **Web, images, files** | Pages, pictures and `@file` | [fetch.go](fetch.go), [image.go](image.go), [files.go](files.go) | [Web and images](docs/web-and-images.md) |
 | **Sandbox, trust** | Limits for the agent, and for projects you download | [sandbox.go](sandbox.go), [trust.go](trust.go) | [Sandbox](docs/sandbox.md) |
 | **Chat** | Commands, and the question before a tool runs | [chat.go](chat.go), [screen.go](screen.go), [input.go](input.go) | [Typing](docs/typing.md) |
 | **Settings** | Your choices, read once at the start | [settings.go](settings.go) | below |
@@ -109,8 +112,13 @@ Type `/` to see the commands. The list gets shorter while you type:
 
 **↑ ↓** choose, **Enter** runs it, **Tab** only fills it in, **Esc** closes the list. Without the list, **↑ ↓** bring back what you typed before.
 
+Type `@` and a part of a name to add a file or an image to your request: `explain @main.go`.
+
 | Command | |
 |---|---|
+| `/plan [task]` | Make a [plan](docs/plan.md) first; nothing changes until you say yes |
+| `/model [name]` | Show or change the model; a part of the name is enough |
+| `/jobs` | Show the commands in the [background](docs/background.md) |
 | `/show` | Show or hide the text of every API call |
 | `/expand [n]` | Show a tool call in full |
 | `/undo` | Take back the last file change |
@@ -178,7 +186,7 @@ For instructions in plain words, put an `AGENTS.md` or `CLAUDE.md` in the projec
 4. [context.go](context.go): what happens when the list is too long
 5. [subagent.go](subagent.go): the same loop again, with another list
 6. [memory.go](memory.go) and [session.go](session.go): what is saved
-7. [hooks.go](hooks.go), [skills.go](skills.go), [mcp.go](mcp.go), [sandbox.go](sandbox.go): one feature in each file
+7. [hooks.go](hooks.go), [skills.go](skills.go), [mcp.go](mcp.go), [sandbox.go](sandbox.go), [plan.go](plan.go), [jobs.go](jobs.go) and the others: one feature in each file
 8. [main.go](main.go), [chat.go](chat.go), [screen.go](screen.go) and [input.go](input.go): the program around it
 
 Then add a tool of your own: one more entry in `allTools`.
