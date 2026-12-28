@@ -28,29 +28,42 @@ func main() {
 	}
 	flag.Parse()
 
-	screen := &Screen{w: os.Stdout, color: isTerminal(os.Stdout)}
+	screen := newScreen(os.Stdout, isTerminal(os.Stdout))
 	if err := start(screen, *model, *show, *yolo, *goOn, strings.Join(flag.Args(), " ")); err != nil {
-		(&Screen{w: os.Stderr, color: isTerminal(os.Stderr)}).Error(err)
+		newScreen(os.Stderr, isTerminal(os.Stderr)).Error(err)
 		os.Exit(1)
 	}
 }
 
 func start(screen *Screen, model string, show, yolo, goOn bool, prompt string) error {
-	settings, key, err := setup(model)
+	lines := readLines()
+	approver := &Approver{lines: lines, yolo: yolo}
+	settings, key, err := setup(model, func(question string) bool { return approver.trustProject(screen, question) })
 	if err != nil {
 		return err
 	}
 	os.Unsetenv("OPENROUTER_API_KEY") // so that commands the model runs cannot read it
 
-	lines := readLines()
+	folders, err := tinycodeFolders()
+	if err != nil {
+		return err
+	}
 	agent := &Agent{
-		model:    &Model{URL: openRouterURL, Key: key, Name: settings.Model},
+		model:    &Model{URL: openRouterURL, Key: key, Name: settings.Model, Meter: &Meter{}},
 		settings: settings,
-		approver: &Approver{lines: lines, yolo: yolo},
+		approver: approver,
 		screen:   screen,
 		system:   buildSystemPrompt,
 	}
-	agent.tools = allTools(agent)
+	if agent.skills, err = loadSkills(folders); err != nil {
+		return err
+	}
+	if agent.helpers, err = loadHelpers(folders); err != nil {
+		return err
+	}
+	mcpTools, stop := startMCP(settings.MCPServers, screen.Note)
+	defer stop()
+	agent.tools = append(allTools(agent), mcpTools...)
 	if show {
 		agent.model.Show = screen.API
 	}
@@ -67,12 +80,16 @@ func start(screen *Screen, model string, show, yolo, goOn bool, prompt string) e
 		return agent.ask(prompt)
 	}
 	screen.Print(fmt.Sprintf("tinycode · %s · /help lists the commands", settings.Model))
+	if n := len(agent.skills) + len(agent.helpers) + len(mcpTools); n > 0 {
+		screen.Note(fmt.Sprintf("[%s, %s, %s]", plural(len(agent.skills), "skill"),
+			plural(len(agent.helpers), "special helper"), plural(len(mcpTools), "MCP tool")))
+	}
 	(&Chat{agent: agent, lines: lines}).loop()
 	return nil
 }
 
 // setup loads the settings and finds the key. The -model flag wins over the files.
-func setup(model string) (Settings, string, error) {
+func setup(model string, ask func(string) bool) (Settings, string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return Settings{}, "", err
@@ -81,7 +98,7 @@ func setup(model string) (Settings, string, error) {
 	if err != nil {
 		return Settings{}, "", err
 	}
-	settings, err := loadSettings(home, wd)
+	settings, err := loadSettings(home, wd, ask)
 	if err != nil {
 		return Settings{}, "", err
 	}

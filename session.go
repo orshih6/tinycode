@@ -32,7 +32,7 @@ func sessionsDir() (string, error) {
 
 // save writes the chat to its file. It runs after every turn.
 func (a *Agent) save() error {
-	if len(a.messages) < 2 {
+	if len(a.messages) < 2 && a.session == "" {
 		return nil
 	}
 	dir, err := sessionsDir()
@@ -103,7 +103,7 @@ func (a *Agent) resume(number int) (Session, error) {
 	}
 	s := found[number-1]
 	a.messages, a.request, a.todo, a.session, a.title = s.Messages, s.Request, s.Todo, s.file, s.Title
-	a.runs, a.changes = nil, nil
+	a.runs, a.changes, a.points = nil, nil, nil
 	a.model.Context, a.model.Cached = s.Context, 0
 	return s, nil
 }

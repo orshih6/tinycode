@@ -13,49 +13,55 @@ import (
 	"strings"
 )
 
-// Settings is what a settings.json file can contain. There can be two files:
+// Settings is what a settings.json file can contain. There can be three files. Later ones win:
 //
-//	~/.tinycode/settings.json   yours, for every project
-//	.tinycode/settings.json     the project's; it wins over yours
+//	~/.tinycode/settings.json       yours, for every project
+//	.tinycode/settings.json         the project's, shared in git
+//	.tinycode/settings.local.json   yours, for this project only; keep it out of git
+//
+// tinycode asks you before it uses a project file that can run something, see trust.go.
 type Settings struct {
 	Model        string  `json:"model"`        // any OpenRouter model that supports tools
 	MaxSteps     int     `json:"maxSteps"`     // how many times the loop may go round
 	MaxCost      float64 `json:"maxCost"`      // stop when this chat has cost so many dollars; 0 means no limit
 	ClearAt      int     `json:"clearAt"`      // remove old tool results when the context has more tokens than this
 	CompactAt    int     `json:"compactAt"`    // make a summary when the context has more tokens than this
-	APIKeyHelper string  `json:"apiKeyHelper"` // a command that prints the key; your file only
+	APIKeyHelper string  `json:"apiKeyHelper"` // a command that prints the key
 
 	// A rule is a tool name, "edit", or one exact command, "bash(go test ./...)".
 	Permissions struct {
-		Allow []string `json:"allow"` // run without asking; your file only
+		Allow []string `json:"allow"` // run without asking
 		Deny  []string `json:"deny"`  // never run; wins over everything
 	} `json:"permissions"`
+
+	Hooks      Hooks                `json:"hooks"`
+	Sandbox    Sandbox              `json:"sandbox"`
+	MCPServers map[string]MCPConfig `json:"mcpServers"`
 }
 
 // loadSettings starts from the defaults and puts each file on top.
-func loadSettings(home, project string) (Settings, error) {
+func loadSettings(home, project string, ask func(question string) bool) (Settings, error) {
 	s := Settings{Model: "deepseek/deepseek-v4.1-flash-1214", MaxSteps: 50, ClearAt: 50_000, CompactAt: 100_000}
-	userFile := filepath.Join(home, ".tinycode", "settings.json")
-	projectFile := filepath.Join(project, ".tinycode", "settings.json")
-
-	user, err := readSettings(userFile)
-	if err != nil {
-		return s, err
+	files := []string{filepath.Join(home, ".tinycode", "settings.json")}
+	if project != home {
+		files = append(files,
+			filepath.Join(project, ".tinycode", "settings.json"),
+			filepath.Join(project, ".tinycode", "settings.local.json"))
 	}
-	s.apply(user)
-
-	if projectFile != userFile {
-		p, err := readSettings(projectFile)
+	trust := Trust{file: filepath.Join(home, ".tinycode", "trusted.json"), ask: ask}
+	for i, file := range files {
+		top, err := readSettings(file)
 		if err != nil {
 			return s, err
 		}
-		// A project you download must not be able to run commands on your computer.
-		if p.APIKeyHelper != "" || len(p.Permissions.Allow) > 0 {
-			return s, fmt.Errorf("%s: apiKeyHelper and allow work only in %s", projectFile, userFile)
+		if i > 0 { // a file in the project may come from somebody else
+			if err := trust.check(file, top.powers()); err != nil {
+				return s, err
+			}
 		}
-		s.apply(p)
+		s.apply(top)
 	}
-	return s, nil
+	return s, s.Sandbox.ready()
 }
 
 func (s *Settings) apply(top Settings) {
@@ -79,6 +85,16 @@ func (s *Settings) apply(top Settings) {
 	}
 	s.Permissions.Allow = append(s.Permissions.Allow, top.Permissions.Allow...)
 	s.Permissions.Deny = append(s.Permissions.Deny, top.Permissions.Deny...)
+	s.Hooks.Before = append(s.Hooks.Before, top.Hooks.Before...)
+	s.Hooks.After = append(s.Hooks.After, top.Hooks.After...)
+	s.Sandbox.Enabled = s.Sandbox.Enabled || top.Sandbox.Enabled // a project can turn it on, but not off
+	s.Sandbox.Network = s.Sandbox.Network || top.Sandbox.Network
+	for name, server := range top.MCPServers {
+		if s.MCPServers == nil {
+			s.MCPServers = map[string]MCPConfig{}
+		}
+		s.MCPServers[name] = server
+	}
 }
 
 // readSettings reads one file. A missing file is fine; a spelling mistake is not.
@@ -94,6 +110,14 @@ func readSettings(path string) (Settings, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&s); err != nil {
+		return s, fmt.Errorf("%s: %w", path, err)
+	}
+	for name, server := range s.MCPServers {
+		if server.Command == "" || server.Type != "" && server.Type != "stdio" {
+			return s, fmt.Errorf("%s: the MCP server %s needs a command; servers on the web are not supported", path, name)
+		}
+	}
+	if err := s.Hooks.check(); err != nil {
 		return s, fmt.Errorf("%s: %w", path, err)
 	}
 	return s, nil

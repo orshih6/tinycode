@@ -5,6 +5,9 @@
 Needs Docker and OPENROUTER_API_KEY. Each task is a real bug from a Python project. tinycode
 works in the task's own container and sees only the bug report. The tests that decide are
 added later, by the official grader.
+
+The container can reach only the model's API. With the whole internet open, the agent
+finds the real fix on GitHub and copies it.
 """
 import argparse, json, os, pathlib, random, re, shutil, subprocess, sys, time
 
@@ -18,6 +21,37 @@ Change the source code only, not the existing tests. First reproduce the problem
 </issue>"""
 
 
+# The only way out of the container: a proxy that connects to one address and refuses all others.
+PROXY = """
+import asyncio
+
+async def copy(reader, writer):
+    try:
+        while data := await reader.read(65536):
+            writer.write(data)
+            await writer.drain()
+    finally:
+        writer.close()
+
+async def handle(reader, writer):
+    request = (await reader.readuntil(b"\\r\\n\\r\\n")).split()
+    if request[:2] != [b"CONNECT", b"openrouter.ai:443"]:
+        writer.write(b"HTTP/1.1 403 Forbidden\\r\\n\\r\\n")
+        writer.close()
+        return
+    out_reader, out_writer = await asyncio.open_connection("openrouter.ai", 443)
+    writer.write(b"HTTP/1.1 200 OK\\r\\n\\r\\n")
+    await asyncio.gather(copy(reader, out_writer), copy(out_reader, writer), return_exceptions=True)
+
+async def main():
+    server = await asyncio.start_server(handle, "0.0.0.0", 8080)
+    await server.serve_forever()
+
+asyncio.run(main())
+"""
+NETWORK, GATE = "tinycode-bench", "tinycode-bench-proxy"
+
+
 def run(*args, **options):
     return subprocess.run(args, text=True, capture_output=True, errors="replace", **options)
 
@@ -25,11 +59,15 @@ def run(*args, **options):
 def solve(task, binary, model, limit, log):
     """Let tinycode work on one task. Returns its changes as a patch, and what it cost."""
     box = "tinycode-" + task["instance_id"]
-    run("docker", "rm", "-f", box)
-    started = run("docker", "run", "-d", "--platform", "linux/amd64", "--name", box, task["image"], "sleep", "infinity")
-    if started.returncode:
-        raise RuntimeError(started.stderr[-500:])
+    clean_up(box)
     try:
+        run("docker", "network", "create", "--internal", NETWORK, check=True)  # no way to the internet
+        run("docker", "run", "-d", "--platform", "linux/amd64", "--name", GATE, task["image"],
+            "/opt/miniconda3/bin/python", "-c", PROXY, check=True)
+        run("docker", "network", "connect", NETWORK, GATE, check=True)
+        run("docker", "run", "-d", "--platform", "linux/amd64", "--name", box, "--network", NETWORK,
+            task["image"], "sleep", "infinity", check=True)
+        check_network(box)
         settings = {"model": model, "maxSteps": 150, "maxCost": limit}
         setup = "mkdir -p /root/.tinycode && cat > /root/.tinycode/settings.json"
         run("docker", "exec", "-i", box, "sh", "-c", setup, input=json.dumps(settings), check=True)
@@ -38,16 +76,42 @@ def solve(task, binary, model, limit, log):
 
         command = 'source /opt/miniconda3/bin/activate testbed; cd /testbed; exec timeout 1500 tinycode -yolo "$0"'
         # "-e NAME" without a value passes the key on without showing it in the process list.
-        done = run("docker", "exec", "-e", "OPENROUTER_API_KEY", "-e", "SSL_CERT_FILE=/root/cert.pem", box,
+        done = run("docker", "exec", "-e", "OPENROUTER_API_KEY", "-e", "SSL_CERT_FILE=/root/cert.pem",
+                   "-e", f"HTTPS_PROXY=http://{GATE}:8080", box,
                    "bash", "-c", command, PROMPT.format(issue=task["problem_statement"]))
         log.write_text(done.stdout + done.stderr)
         run("docker", "exec", box, "git", "-C", "/testbed", "add", "-A", check=True)
         patch = run("docker", "exec", box, "git", "-C", "/testbed", "diff", "--cached", "HEAD", check=True).stdout
     finally:
-        run("docker", "rm", "-f", box)
+        clean_up(box)
     costs = re.findall(r"\$([0-9.]+) so far\]", done.stdout)
     # Without a cost line, count the whole limit, so that the budget is always safe.
     return patch, float(costs[-1]) if costs else limit, done.stdout.count("● ")
+
+
+def clean_up(box):
+    run("docker", "rm", "-f", box, GATE)
+    run("docker", "network", "rm", NETWORK)
+
+
+def check_network(box):
+    """Makes sure that the model's API can be reached, and GitHub cannot."""
+    def reach(url, proxy):
+        code = f"""
+import ssl, urllib.request as r
+r.install_opener(r.build_opener(r.ProxyHandler({proxy}), r.HTTPSHandler(context=ssl._create_unverified_context())))
+r.urlopen("{url}", timeout=20)"""
+        return run("docker", "exec", box, "/opt/miniconda3/bin/python", "-c", code).returncode == 0
+
+    proxy = {"https": f"http://{GATE}:8080"}
+    for _ in range(10):  # the proxy needs a moment to start
+        if reach("https://openrouter.ai/api/v1/models", proxy):
+            break
+        time.sleep(3)
+    else:
+        raise RuntimeError("the model's API cannot be reached")
+    if reach("https://github.com", proxy) or reach("https://github.com", {}):
+        raise RuntimeError("the container can reach the internet")
 
 
 def grade(name, predictions, run_id, out):

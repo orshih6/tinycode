@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,11 +10,14 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 const help = `/show         show or hide the text of every API call
 /expand [n]   show a tool call in full
 /undo         take back the last file change
+/rewind [n]   go back to before one of your requests, files too; without n, list them
+/NAME [text]  use the skill NAME
 /todo         show the plan
 /compact      replace the conversation with a summary
 /clear        start a new chat
@@ -76,6 +80,17 @@ func (c *Chat) run(command, argument, line string) error {
 		}
 		a.screen.Note("[" + path + " is as it was before]")
 		return a.save()
+	case "/rewind":
+		if argument == "" {
+			return a.listCheckpoints()
+		}
+		number, _ := strconv.Atoi(argument)
+		point, err := a.rewind(number)
+		if err != nil {
+			return err
+		}
+		a.screen.Note("[back to before: " + point.Prompt + "]")
+		return a.save()
 	case "/todo":
 		if a.todo == "" {
 			return errors.New("there is no plan yet")
@@ -95,6 +110,9 @@ func (c *Chat) run(command, argument, line string) error {
 	case "/resume":
 		return a.resumeNumber(argument)
 	}
+	if skill, ok := findSkill(a.skills, strings.TrimPrefix(command, "/")); ok && strings.HasPrefix(command, "/") {
+		return a.askWith(line, skill.use()+"\n\nMy request: "+cmp.Or(argument, "follow these instructions now."))
+	}
 	if strings.HasPrefix(command, "/") && !strings.Contains(command[1:], "/") {
 		return fmt.Errorf("there is no command %s; /help lists them", command)
 	}
@@ -108,13 +126,21 @@ func (a *Agent) newChat() error {
 		return err
 	}
 	a.messages, a.request, a.todo, a.answer = nil, "", "", ""
-	a.runs, a.changes, a.session, a.title = nil, nil, "", ""
+	a.runs, a.changes, a.points, a.session, a.title = nil, nil, nil, "", ""
 	a.model.Context, a.model.Cached = 0, 0
 	a.add(Message{Role: "system", Content: system})
 	return nil
 }
 
-func (a *Agent) ask(prompt string) error {
+func (a *Agent) ask(prompt string) error { return a.askWith(prompt, prompt) }
+
+// askWith sends prompt to the model. title is what you typed, for the lists.
+func (a *Agent) askWith(title, prompt string) error {
+	title = oneLine(title, 60)
+	a.checkpoint(title)
+	if a.title == "" {
+		a.title = title
+	}
 	return a.turn(func(ctx context.Context) error {
 		err := a.Run(ctx, prompt)
 		if ctx.Err() != nil {
@@ -134,7 +160,7 @@ func (a *Agent) turn(work func(context.Context) error) error {
 		err = context.Canceled
 	}
 	if a.model.Context > 0 {
-		a.screen.Note(fmt.Sprintf("[context %d tokens, %d from cache · $%.4f so far]", a.model.Context, a.model.Cached, a.model.Cost))
+		a.screen.Note(fmt.Sprintf("[context %d tokens, %d from cache · $%.4f so far]", a.model.Context, a.model.Cached, a.model.Meter.Cost()))
 	}
 	return errors.Join(err, a.save())
 }
@@ -161,6 +187,16 @@ func (a *Agent) listSessions() error {
 	}
 	for i, s := range found[:min(len(found), 10)] {
 		a.screen.Print(fmt.Sprintf("%2d  %s  %s", i+1, s.Saved.Format("2 Jan 15:04"), s.Title))
+	}
+	return nil
+}
+
+func (a *Agent) listCheckpoints() error {
+	if len(a.points) == 0 {
+		return errors.New("there is nothing to go back to; requests from before a restart are not in the list")
+	}
+	for n := min(len(a.points), 10); n > 0; n-- {
+		a.screen.Print(fmt.Sprintf("%2d  %s", n, a.points[len(a.points)-n].Prompt))
 	}
 	return nil
 }
@@ -215,13 +251,30 @@ func readLines() <-chan string {
 type Approver struct {
 	lines   <-chan string
 	yolo    bool
+	mu      sync.Mutex      // sub-agents can ask at the same time
 	trusted map[string]bool // tools with the answer "always"
 }
 
-func (p *Approver) trusts(tool string) bool { return p.yolo || p.trusted[tool] }
+func (p *Approver) trusts(tool string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.yolo || p.trusted[tool]
+}
 
+// trustProject asks about a project's settings. Even -yolo does not answer this one.
+func (p *Approver) trustProject(s *Screen, question string) bool {
+	s.Print(question)
+	fmt.Fprint(s.w, s.style(yellow, "  trust it? [y]es / [n]o: "))
+	answer := strings.ToLower(strings.TrimSpace(<-p.lines))
+	return answer == "y" || answer == "yes"
+}
+
+// ask is called by Screen.Tool, which holds the lock of the screen until we return.
 func (p *Approver) ask(ctx context.Context, s *Screen, tool string) bool {
-	fmt.Fprint(s.w, s.style(yellow, fmt.Sprintf("  allow? [y]es / [n]o / [a]lways allow %s: ", tool)))
+	if p.trusts(tool) {
+		return true // another sub-agent got the answer "always" while this one waited
+	}
+	fmt.Fprint(s.w, s.style(dim, s.indent)+s.style(yellow, fmt.Sprintf("  allow? [y]es / [n]o / [a]lways allow %s: ", tool)))
 	select {
 	case <-ctx.Done():
 		fmt.Fprintln(s.w)
@@ -229,6 +282,8 @@ func (p *Approver) ask(ctx context.Context, s *Screen, tool string) bool {
 	case answer := <-p.lines:
 		switch strings.ToLower(strings.TrimSpace(answer)) {
 		case "a", "always":
+			p.mu.Lock()
+			defer p.mu.Unlock()
 			if p.trusted == nil {
 				p.trusted = map[string]bool{}
 			}

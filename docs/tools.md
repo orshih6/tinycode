@@ -8,7 +8,7 @@
 flowchart TD
     A["Model: tool call<br/>name + arguments"] --> B["1. Find the tool"]
     B --> C["2. Check the arguments"]
-    C --> D{"3. settings.json:<br/>deny?"}
+    C --> D{"3. Forbidden by deny,<br/>the sandbox or a hook?"}
     D -->|yes| X["error"]
     D -->|no| E{"4. Is it safe, or<br/>already allowed?"}
     E -->|yes| G["5. Run it"]
@@ -31,7 +31,9 @@ Every way ends in the same place: **the model always gets a result, also when it
 | `write`, `edit` | Create or change a file | Yes |
 | `remember` | Saves a fact, see [Memory](memory.md) | Yes |
 | `todo` | Writes down a plan | No |
-| `agent` | Starts a helper, see [Sub-agents](subagents.md) | No, the helper can only read |
+| `agent` | Starts a helper, see [Sub-agents](subagents.md) | No, but its tools do |
+| `skill` | Loads instructions, see [Skills](skills.md) | No |
+| `mcp__...` | Tools from other programs, see [MCP](mcp.md) | Yes |
 
 ## The raw JSON
 
@@ -97,6 +99,31 @@ The tool does almost nothing: it saves the text and answers `ok`. It works becau
 
 Without this message the model would still believe that its change is there. If the file has changed again since then, undo refuses, so your newer work is safe. Changes made by `bash` cannot be undone; use git for those.
 
+### Rewind
+
+`/undo` takes back one file change. `/rewind` goes back to **before one of your requests**, with the files *and* the chat:
+
+```text
+> /rewind
+ 2  Create a file a.txt with the text one
+ 1  Create b.txt with the text two, and change a.txt to three
+> /rewind 1
+  [back to before: Create b.txt with the text two, and change a.txt to three]
+```
+
+What does the model get to see?
+
+| | The message list |
+|---|---|
+| `/undo` | Gets one more message: "I undid your last change" |
+| `/rewind` | Becomes shorter. The later messages are gone |
+
+After `/rewind` nobody has to tell the model anything. It knows only the list, so for the model the later part **never happened**. In the real run above we asked "What files did I ask you to create so far?", and it answered: "Only one: `a.txt`".
+
+This is also the best way to correct an agent that went the wrong way. If you write "no, not like that", the wrong try stays in the list and the model keeps reading it. Go back and ask better.
+
+It works because the list is only added to: a checkpoint is just "the list was this long, and there were so many file changes". If you have changed one of the files yourself, rewind refuses and changes nothing.
+
 ## The code
 
 A tool is one entry in a list, in [tools.go](../tools.go):
@@ -121,6 +148,7 @@ Tool{
 | Ask you | `Approver.ask` | [chat.go](../chat.go) |
 | Cut an output that is too long | `truncate` | [tools.go](../tools.go) |
 | Keep the old file | `change`, `undo` | [undo.go](../undo.go) |
+| Go back to a request | `checkpoint`, `rewind` | [rewind.go](../rewind.go) |
 
 **Try it:** add a tool of your own, for example `time`, that returns the current time. It is one more entry in `allTools`.
 

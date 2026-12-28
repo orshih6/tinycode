@@ -19,7 +19,7 @@ How does [Claude Code](https://code.claude.com/docs) do the same things? This pa
 |---|---|---|
 | You, every project | `~/.tinycode/settings.json` | `~/.claude/settings.json` |
 | The project, shared | `.tinycode/settings.json` | `.claude/settings.json` |
-| You, in this project only | no | `.claude/settings.local.json` |
+| You, in this project only | `.tinycode/settings.local.json` | `.claude/settings.local.json` |
 | Your company | no | managed settings |
 | Permission rules | `allow`, `deny` | `allow`, `ask`, `deny` |
 
@@ -29,18 +29,26 @@ How does [Claude Code](https://code.claude.com/docs) do the same things? This pa
 |---|---|---|
 | Compaction | Summary + newest messages | A structured summary |
 | After compaction | Instructions and memory are read again | The same |
-| Sub-agents | One kind, can only read | Several kinds, and you can write your own. "Explore" cannot edit files either |
-| Undo | `/undo`, one change at a time | `/rewind` (also `/undo`), to any earlier prompt, files and chat |
+| [Sub-agents](subagents.md) | One that only reads, and your own | Several kinds, and your own. "Explore" cannot edit files either |
+| Undo | `/undo` for one change, `/rewind` for files and chat | `/rewind` (also `/undo`), to any earlier prompt, files and chat |
 
-## What we could add next
+## Extending it
 
-From most useful for learning to least:
+| | tinycode | Claude Code |
+|---|---|---|
+| [Hooks](hooks.md) | Before and after a tool | Many more moments, for example when a session starts or the agent wants to stop |
+| [Skills](skills.md) | `.tinycode/skills/NAME/SKILL.md` | `.claude/skills/NAME/SKILL.md`, with more options |
+| [MCP](mcp.md) | Tools, from programs on your computer | Also servers on the web, and more than tools |
+| [Sandbox](sandbox.md) | Network on or off | A list of allowed websites |
+| Project you do not know | Shows what it wants to run, asks once | Asks if you trust the folder |
 
-1. **Undo to an earlier prompt**, for files *and* messages, as `/rewind` does.
-2. **`.tinycode/settings.local.json`**: your own settings for one project.
-3. **Your own sub-agents**: a text file with a name, a prompt and a list of tools.
-4. **Skills**: instructions that are loaded only when they are needed. Only a short description is always in the context.
-5. **Hooks**: your own command that runs before or after a tool.
-6. **MCP**: tools that come from another program.
-7. **Sub-agents at the same time.**
-8. **A sandbox** for commands.
+## What is still missing
+
+These would teach you something new:
+
+1. **Load MCP tools only when needed**: send the names, and the full descriptions later.
+2. **Commands in the background**, for example a web server that runs while the agent tests it.
+3. **Pictures**, so that the agent can see what a web page looks like.
+4. **A plan first**: the agent may only read until you have said yes to its plan.
+
+Themes, plugins and editor extensions are left out on purpose. They are a lot of code, and they teach little about agents.

@@ -55,10 +55,14 @@ sequenceDiagram
 |---|---|---|---|
 | **Loop** | Calls the model until it stops asking for tools | [agent.go](agent.go) | [API calls](docs/api-calls.md) |
 | **Model** | One HTTP request; the answer comes in pieces | [model.go](model.go), [stream.go](stream.go) | [Streaming](docs/streaming.md) |
-| **Tools** | `read`, `search`, `bash`, `write`, `edit`, `remember`, `todo`, `agent` | [tools.go](tools.go), [search.go](search.go), [undo.go](undo.go) | [Tools](docs/tools.md) |
+| **Tools** | `read`, `search`, `bash`, `write`, `edit`, `remember`, `todo`, `agent`, `skill` | [tools.go](tools.go), [search.go](search.go), [undo.go](undo.go), [rewind.go](rewind.go) | [Tools](docs/tools.md) |
 | **Context** | Keeps the message list small | [context.go](context.go) | [Context](docs/context.md) |
 | **Memory** | Facts and saved chats | [memory.go](memory.go), [session.go](session.go) | [Memory](docs/memory.md) |
-| **Sub-agent** | A helper with its own message list | [subagent.go](subagent.go) | [Sub-agents](docs/subagents.md) |
+| **Sub-agents** | Helpers with their own message list, also several at the same time | [subagent.go](subagent.go) | [Sub-agents](docs/subagents.md) |
+| **Hooks** | Your commands, before and after a tool | [hooks.go](hooks.go) | [Hooks](docs/hooks.md) |
+| **Skills** | Instructions that are loaded only when needed | [skills.go](skills.go) | [Skills](docs/skills.md) |
+| **MCP** | Tools from other programs | [mcp.go](mcp.go) | [MCP](docs/mcp.md) |
+| **Sandbox, trust** | Limits for the agent, and for projects you download | [sandbox.go](sandbox.go), [trust.go](trust.go) | [Sandbox](docs/sandbox.md) |
 | **Chat** | Commands, and the question before a tool runs | [chat.go](chat.go), [screen.go](screen.go) | |
 | **Settings** | Your choices, read once at the start | [settings.go](settings.go) | below |
 
@@ -100,6 +104,8 @@ This changes only your screen; the model always gets the full result. When tinyc
 | `/show` | Show or hide the text of every API call |
 | `/expand [n]` | Show a tool call in full |
 | `/undo` | Take back the last file change |
+| `/rewind [n]` | Go back to before one of your requests, files too |
+| `/NAME` | Use the [skill](docs/skills.md) NAME |
 | `/todo` | Show the plan |
 | `/compact` | Replace the conversation with a summary |
 | `/clear` | Start a new chat |
@@ -108,17 +114,18 @@ This changes only your screen; the model always gets the full result. When tinyc
 
 ## Settings
 
-Like Claude Code, tinycode reads up to two `settings.json` files. Every line is optional.
+Like Claude Code, tinycode reads up to three settings files. Every line is optional.
 
 ```mermaid
 flowchart LR
     A["Defaults"] --> B["~/.tinycode/settings.json<br/>(you, every project)"]
-    B --> C[".tinycode/settings.json<br/>(this project)"]
-    C --> D["-model flag"]
+    B --> C[".tinycode/settings.json<br/>(this project, in git)"]
+    C --> L[".tinycode/settings.local.json<br/>(only you, this project)"]
+    L --> D["-model flag"]
     D --> E["Used by the loop"]
 ```
 
-Each step wins over the one before it. `allow` and `deny` lists are added together.
+Each step wins over the one before it. Lists, for example `allow` and `hooks`, are added together. Keep `settings.local.json` out of git.
 
 ```json
 {
@@ -130,6 +137,13 @@ Each step wins over the one before it. `allow` and `deny` lists are added togeth
   "permissions": {
     "allow": ["bash(go test ./...)", "bash(git status)"],
     "deny": ["write"]
+  },
+  "sandbox": { "enabled": true },
+  "hooks": {
+    "after": [{ "tools": ["write", "edit"], "command": "case \"$TOOL_PATH\" in *.go) gofmt -w \"$TOOL_PATH\";; esac" }]
+  },
+  "mcpServers": {
+    "time": { "command": "uvx", "args": ["mcp-server-time"] }
   }
 }
 ```
@@ -139,11 +153,12 @@ Each step wins over the one before it. `allow` and `deny` lists are added togeth
 - **`apiKeyHelper`** is a command that prints your key, so the key is not in this file. `OPENROUTER_API_KEY` wins if it is set.
 - **`allow`** runs without asking, **`deny`** never runs, and everything else asks you. `deny` wins, even over `-yolo`.
 - A rule is a tool name (`edit`) or one exact command (`bash(go test ./...)`). Denying one command is not real protection, because the model can write it another way; deny `bash` itself for that.
-- `allow` and `apiKeyHelper` work only in your own file. If not, a project you download could run commands on your computer.
+- **`sandbox`**, **`hooks`** and **`mcpServers`** have their own pages: [Sandbox](docs/sandbox.md), [Hooks](docs/hooks.md), [MCP](docs/mcp.md).
+- If a project's file can run something on your computer, tinycode shows it and asks if you [trust](docs/sandbox.md#trust) it.
 
 For instructions in plain words, put an `AGENTS.md` or `CLAUDE.md` in the project. It is added to the system prompt. Instructions for all your projects go in `~/.tinycode/AGENTS.md`.
 
-**Safety:** a command you allow runs with your full user rights; there is no sandbox. `-yolo` stops asking, so use it only in a folder or container you can lose. Files the agent reads are sent to OpenRouter and the model's provider.
+**Safety:** a command you allow runs with your full user rights, unless you turn on the [sandbox](docs/sandbox.md). `-yolo` stops asking, so use it only with the sandbox, or in a container you can lose. Files the agent reads are sent to OpenRouter and the model's provider.
 
 ## Read the code in this order
 
@@ -153,7 +168,8 @@ For instructions in plain words, put an `AGENTS.md` or `CLAUDE.md` in the projec
 4. [context.go](context.go): what happens when the list is too long
 5. [subagent.go](subagent.go): the same loop again, with another list
 6. [memory.go](memory.go) and [session.go](session.go): what is saved
-7. [main.go](main.go), [chat.go](chat.go) and [screen.go](screen.go): the program around it
+7. [hooks.go](hooks.go), [skills.go](skills.go), [mcp.go](mcp.go), [sandbox.go](sandbox.go): one feature in each file
+8. [main.go](main.go), [chat.go](chat.go) and [screen.go](screen.go): the program around it
 
 Then add a tool of your own: one more entry in `allTools`.
 

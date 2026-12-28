@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -15,17 +16,44 @@ const openRouterURL = "https://openrouter.ai/api/v1/chat/completions"
 
 // Model talks to OpenRouter, which offers models from many companies through one API.
 type Model struct {
-	URL  string
-	Key  string
-	Name string
-	Cost float64 // US dollars spent so far
+	URL   string
+	Key   string
+	Name  string
+	Meter *Meter // shared with the sub-agents
 
 	Context int // tokens in the conversation at the last call
 	Cached  int // how many of them the provider still had from the call before
 
 	Show       func(text string) // if set, gets the text of every request and response
-	calls      int
+	number     int               // of the current call
 	toolsShown bool
+}
+
+// Meter counts the calls and the money of the main agent and all its sub-agents.
+// Sub-agents can run at the same time, so it needs a lock.
+type Meter struct {
+	mu    sync.Mutex
+	calls int
+	cost  float64 // US dollars
+}
+
+func (m *Meter) next() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.calls++
+	return m.calls
+}
+
+func (m *Meter) add(cost float64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cost += cost
+}
+
+func (m *Meter) Cost() float64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.cost
 }
 
 // Request is the whole text that the provider gets. It sees nothing else.
@@ -100,7 +128,7 @@ func (m *Model) Call(ctx context.Context, messages []json.RawMessage, tools []To
 	}
 
 	reply, usage, err := readStream(resp.Body, onText)
-	m.Cost += usage.Cost
+	m.Meter.add(usage.Cost)
 	if err != nil {
 		return nil, fmt.Errorf("OpenRouter: %w", err)
 	}
@@ -117,7 +145,7 @@ func (m *Model) readError(resp *http.Response) error {
 	if err != nil {
 		return err
 	}
-	m.showJSON(fmt.Sprintf("◄── RESPONSE %d: %s", m.calls, resp.Status), data)
+	m.showJSON(fmt.Sprintf("◄── RESPONSE %d: %s", m.number, resp.Status), data)
 	var out struct {
 		Error apiError `json:"error"`
 	}
@@ -129,11 +157,11 @@ func (m *Model) readError(resp *http.Response) error {
 
 // showRequest shows what is sent. The key is in a header, so it is never shown.
 func (m *Model) showRequest(request Request, body []byte) {
-	m.calls++
+	m.number = m.Meter.next()
 	if m.Show == nil {
 		return
 	}
-	title := fmt.Sprintf("──► REQUEST %d: POST %s (%d bytes)", m.calls, m.URL, len(body))
+	title := fmt.Sprintf("──► REQUEST %d: POST %s (%d bytes)", m.number, m.URL, len(body))
 	if m.toolsShown {
 		// The tools are sent every time, but they are long and never change.
 		request.Tools = "(sent again in full, the same as before)"
@@ -150,7 +178,7 @@ func (m *Model) showReply(reply *Reply, usage Usage) {
 	if err != nil {
 		return
 	}
-	m.showJSON(fmt.Sprintf("◄── RESPONSE %d: joined from %d pieces", m.calls, reply.Pieces), data)
+	m.showJSON(fmt.Sprintf("◄── RESPONSE %d: joined from %d pieces", m.number, reply.Pieces), data)
 }
 
 func (m *Model) showJSON(title string, data []byte) {
@@ -178,6 +206,10 @@ func toJSON(v any) ([]byte, error) {
 func toolSchemas(tools []Tool) []any {
 	schemas := []any{}
 	for _, t := range tools {
+		if t.Schema != nil { // an MCP tool brings its own
+			schemas = append(schemas, toolSchema(t, t.Schema))
+			continue
+		}
 		properties := map[string]any{}
 		required := []string{}
 		for _, p := range t.Params {
@@ -190,14 +222,14 @@ func toolSchemas(tools []Tool) []any {
 				required = append(required, p.Name)
 			}
 		}
-		schemas = append(schemas, map[string]any{
-			"type": "function",
-			"function": map[string]any{
-				"name":        t.Name,
-				"description": t.Description,
-				"parameters":  map[string]any{"type": "object", "properties": properties, "required": required},
-			},
-		})
+		schemas = append(schemas, toolSchema(t, map[string]any{"type": "object", "properties": properties, "required": required}))
 	}
 	return schemas
+}
+
+func toolSchema(t Tool, parameters any) any {
+	return map[string]any{
+		"type":     "function",
+		"function": map[string]any{"name": t.Name, "description": t.Description, "parameters": parameters},
+	}
 }

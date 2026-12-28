@@ -1,4 +1,4 @@
 /tinycode
 .env
 .tinycode/
-bench/results/
+bench/results*/

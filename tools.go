@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,6 +38,7 @@ type Tool struct {
 	Params        []Param
 	NeedsApproval func(Args) bool
 	Run           func(context.Context, Args) (string, error)
+	Schema        json.RawMessage // for MCP tools: used in place of Params
 
 	// For the screen only:
 	Title   func(Args) string                  // one short line
@@ -117,13 +120,13 @@ func readTools() []Tool {
 
 // allTools is the full list for the main agent. To add a tool, add an entry here.
 func allTools(a *Agent) []Tool {
-	return append(readTools(),
+	tools := append(readTools(),
 		Tool{
 			Name:          "bash",
 			Description:   "Run a shell command in the working directory and return stdout and stderr together. Each call is a new shell, so cd and variables do not carry over. Stops after 2 minutes. Use it to list files, run tests and use git.",
 			Params:        []Param{{Name: "command", Description: "The command to run"}},
 			NeedsApproval: always,
-			Run:           func(ctx context.Context, args Args) (string, error) { return runBash(ctx, args["command"]) },
+			Run:           func(ctx context.Context, args Args) (string, error) { return a.runBash(ctx, args["command"]) },
 			Title:         func(args Args) string { return args["command"] },
 		},
 		Tool{
@@ -187,15 +190,12 @@ func allTools(a *Agent) []Tool {
 				return strings.NewReplacer("[ ]", "☐", "[>]", "▶", "[x]", "✔").Replace(args["list"])
 			},
 		},
-		Tool{
-			Name:          "agent",
-			Description:   "Give a reading task to a helper with its own empty context, for example 'find where X is handled and explain how'. It can read and search files but not change anything. You get only its final answer, so use it when a question needs many files and you do not need to see them yourself. It knows nothing about this conversation: put everything it needs in the task.",
-			Params:        []Param{{Name: "task", Description: "The full task, and what the answer should contain"}},
-			NeedsApproval: never,
-			Run:           func(ctx context.Context, args Args) (string, error) { return a.delegate(ctx, args["task"]) },
-			Title:         func(args Args) string { return args["task"] },
-		},
+		agentTool(a),
 	)
+	if len(a.skills) > 0 {
+		tools = append(tools, skillTool(a.skills))
+	}
+	return tools
 }
 
 // readFile returns part of a file. If there is more, it says so at the end.
@@ -236,10 +236,23 @@ func readFile(path, start, count string) (string, error) {
 	return text, nil
 }
 
-func runBash(ctx context.Context, command string) (string, error) {
+func (a *Agent) runBash(ctx context.Context, command string) (string, error) {
+	argv, err := a.settings.Sandbox.wrap("bash", "-c", command)
+	if err != nil {
+		return "", err
+	}
+	return runProgram(ctx, argv, nil, "")
+}
+
+// runProgram runs a command to its end and returns stdout and stderr together.
+func runProgram(ctx context.Context, argv, env []string, input string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, bashTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "bash", "-c", command)
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Env = append(os.Environ(), env...)
+	if input != "" {
+		cmd.Stdin = strings.NewReader(input)
+	}
 	// Own process group, so that stopping the command also stops its children.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
@@ -275,6 +288,9 @@ func (t Tool) parse(arguments string) (Args, error) {
 	if err := json.Unmarshal([]byte(arguments), &values); err != nil {
 		return nil, fmt.Errorf("invalid arguments: %w", err)
 	}
+	if t.Schema != nil {
+		return Args{"json": arguments}, nil // the MCP server checks them
+	}
 	args := Args{}
 	for _, p := range t.Params {
 		raw, ok := values[p.Name]
@@ -299,18 +315,41 @@ func insideWorkdir(path string) bool {
 	if err != nil {
 		return false
 	}
-	if wd, err = filepath.EvalSymlinks(wd); err != nil {
-		return false
-	}
-	if path, err = filepath.Abs(path); err != nil {
-		return false
-	}
-	real, err := filepath.EvalSymlinks(path)
+	return inside(path, wd)
+}
+
+// inside reports whether path is in the folder. Symlinks are followed, because a
+// link in the project can point out of it. The end of the path need not exist yet.
+func inside(path, folder string) bool {
+	path, err := realPath(path)
 	if err != nil {
 		return false
 	}
-	rel, err := filepath.Rel(wd, real)
+	if folder, err = realPath(folder); err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(folder, path)
 	return err == nil && filepath.IsLocal(rel)
+}
+
+func realPath(path string) (string, error) {
+	if !filepath.IsAbs(path) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		path = wd + "/" + path // not Join: it would remove "link/..", which can lead out of the project
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		return real, nil
+	}
+	// Something is missing. A link to nothing, or "..", could lead anywhere, so refuse those.
+	if _, linkErr := os.Lstat(path); linkErr == nil || !errors.Is(err, fs.ErrNotExist) || strings.Contains(path, "..") {
+		return "", err
+	}
+	parent, err := realPath(filepath.Dir(path))
+	return filepath.Join(parent, filepath.Base(path)), err
 }
 
 // truncate keeps the start and the end of a long output.

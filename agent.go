@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 )
 
 // Agent is the harness: a model, some tools, and the list of messages so far.
@@ -15,6 +16,8 @@ type Agent struct {
 	approver *Approver
 	screen   *Screen
 	system   func() (string, error) // makes the first message: rules, instructions, memory
+	skills   []Skill                // instructions that are loaded only when needed
+	helpers  []Helper               // your own sub-agents
 
 	// messages is the only memory. The model remembers nothing between calls,
 	// so the whole list is sent every time.
@@ -24,10 +27,12 @@ type Agent struct {
 	todo    string // the plan, written by the todo tool and kept by compact
 	answer  string // the last text from the model
 
-	runs    []ToolRun // finished tool calls, for /expand
-	changes []Change  // file changes, for /undo
-	session string    // the file this chat is saved in
-	title   string    // its name in /sessions: the first request
+	mu      sync.Mutex   // for runs and changes: sub-agents can finish at the same time
+	runs    []ToolRun    // finished tool calls, for /expand
+	changes []Change     // file changes, for /undo
+	points  []Checkpoint // one for each request, for /rewind
+	session string       // the file this chat is saved in
+	title   string       // its name in /sessions: the first request
 }
 
 // Run is the agent loop. Everything else in this program supports it.
@@ -40,8 +45,8 @@ func (a *Agent) Run(ctx context.Context, prompt string) error {
 
 	// THE LOOP. MaxSteps stops a model that never finishes.
 	for step := 0; step < a.settings.MaxSteps; step++ {
-		if a.settings.MaxCost > 0 && a.model.Cost >= a.settings.MaxCost {
-			return fmt.Errorf("stopped: this chat has cost $%.4f and maxCost is $%.2f", a.model.Cost, a.settings.MaxCost)
+		if a.settings.MaxCost > 0 && a.model.Meter.Cost() >= a.settings.MaxCost {
+			return fmt.Errorf("stopped: this chat has cost $%.4f and maxCost is $%.2f", a.model.Meter.Cost(), a.settings.MaxCost)
 		}
 
 		// 0. Make the list shorter if it has become too long.
@@ -70,9 +75,8 @@ func (a *Agent) Run(ctx context.Context, prompt string) error {
 
 		// 3. Run each tool and add its result, then go round again.
 		//    An error is a result too: the model reads it and tries something else.
-		for _, call := range reply.ToolCalls {
-			output := a.runTool(ctx, call.Function.Name, call.Function.Arguments)
-			a.add(Message{Role: "tool", ToolCallID: call.ID, Content: output})
+		for i, output := range a.runTools(ctx, reply.ToolCalls) {
+			a.add(Message{Role: "tool", ToolCallID: reply.ToolCalls[i].ID, Content: output})
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -81,21 +85,47 @@ func (a *Agent) Run(ctx context.Context, prompt string) error {
 	return fmt.Errorf("stopped after %d steps; type \"continue\" to go on", a.settings.MaxSteps)
 }
 
+// runTools runs the calls in order. Only sub-agents that stand next to each
+// other in the list run at the same time.
+func (a *Agent) runTools(ctx context.Context, calls []ToolCall) []string {
+	outputs := make([]string, len(calls))
+	for start := 0; start < len(calls); {
+		end := start + 1
+		for calls[start].Function.Name == "agent" && end < len(calls) && calls[end].Function.Name == "agent" && end-start < maxHelpers {
+			end++
+		}
+		if end-start == 1 {
+			outputs[start] = a.runTool(ctx, a.screen, calls[start])
+		} else {
+			var group sync.WaitGroup
+			for i := start; i < end; i++ {
+				group.Go(func() { outputs[i] = a.runTool(ctx, a.screen.Numbered(i-start+1), calls[i]) })
+			}
+			group.Wait()
+		}
+		start = end
+	}
+	return outputs
+}
+
 // runTool runs one tool call, shows it, and returns what the model gets to see.
-func (a *Agent) runTool(ctx context.Context, name, arguments string) string {
-	run := ToolRun{Name: name, Detail: arguments}
-	summary, err := a.tryTool(ctx, &run, arguments)
+func (a *Agent) runTool(ctx context.Context, screen *Screen, call ToolCall) string {
+	run := ToolRun{Name: call.Function.Name, Detail: call.Function.Arguments}
+	summary, err := a.tryTool(ctx, screen, &run, call.Function.Arguments)
 	run.Output = truncate(run.Output)
 	if err != nil {
 		run.Output += "\nerror: " + err.Error()
 	}
+	a.mu.Lock()
 	a.runs = append(a.runs, run)
-	a.screen.Result(run, summary, len(a.runs), err != nil)
+	number := len(a.runs)
+	a.mu.Unlock()
+	screen.Result(run, summary, number, err != nil)
 	return run.Output
 }
 
 // tryTool finds the tool, asks the user if needed, and runs it.
-func (a *Agent) tryTool(ctx context.Context, run *ToolRun, arguments string) (summary string, err error) {
+func (a *Agent) tryTool(ctx context.Context, screen *Screen, run *ToolRun, arguments string) (summary string, err error) {
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
@@ -110,20 +140,40 @@ func (a *Agent) tryTool(ctx context.Context, run *ToolRun, arguments string) (su
 	run.Detail = tool.detail(args)
 
 	if a.settings.denies(tool.Name, run.Detail) {
-		a.screen.Tool(tool, args, false)
+		screen.Tool(tool, args, nil)
 		return "", errors.New("settings.json does not allow this")
 	}
+	if err := a.settings.Sandbox.check(tool.Name, args); err != nil {
+		screen.Tool(tool, args, nil)
+		return "", err
+	}
+	if err := a.beforeHooks(ctx, tool.Name, args, arguments); err != nil {
+		screen.Tool(tool, args, nil)
+		return "", err
+	}
 	trusted := !tool.NeedsApproval(args) || a.settings.allows(tool.Name, run.Detail) || a.approver.trusts(tool.Name)
-	a.screen.Tool(tool, args, !trusted)
-	if !trusted && !a.approver.ask(ctx, a.screen, tool.Name) {
+	var ask func() bool
+	if !trusted {
+		ask = func() bool { return a.approver.ask(ctx, screen, tool.Name) }
+	}
+	if !screen.Tool(tool, args, ask) {
 		return "", errors.New("the user did not allow this")
 	}
 
-	run.Output, err = tool.Run(ctx, args)
-	if err == nil && tool.Summary != nil {
+	run.Output, err = tool.Run(withScreen(ctx, screen), args)
+	if err != nil {
+		return "", err
+	}
+	if tool.Summary != nil {
 		summary = tool.Summary(args, run.Output)
 	}
-	return summary, err
+	if problems := a.afterHooks(ctx, tool.Name, args, arguments, run.Output); problems != "" {
+		run.Output += "\n" + problems
+		if summary != "" {
+			summary += "\n" + collapse(problems, "")
+		}
+	}
+	return summary, nil
 }
 
 func (a *Agent) add(m Message) {

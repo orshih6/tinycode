@@ -17,19 +17,19 @@ func writeSettings(t *testing.T, dir, content string) {
 
 func TestProjectSettingsWin(t *testing.T) {
 	home, project := t.TempDir(), t.TempDir()
-	if s, err := loadSettings(home, project); err != nil || s.Model == "" || s.MaxSteps != 50 {
+	if s, err := loadSettings(home, project, nil); err != nil || s.Model == "" || s.MaxSteps != 50 {
 		t.Fatalf("defaults: %+v, %v", s, err)
 	}
 	writeSettings(t, home, `{"model":"mine","maxSteps":7,"permissions":{"allow":["edit"],"deny":["write"]}}`)
 	writeSettings(t, project, `{"model":"theirs","permissions":{"deny":["bash"]}}`)
-	s, err := loadSettings(home, project)
+	s, err := loadSettings(home, project, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if s.Model != "theirs" || s.MaxSteps != 7 || !s.allows("edit", "") || !s.denies("write", "") || !s.denies("bash", "ls") {
 		t.Errorf("got %+v", s)
 	}
-	if _, err := loadSettings(home, home); err != nil {
+	if _, err := loadSettings(home, home, nil); err != nil {
 		t.Errorf("starting in the home folder: %v", err)
 	}
 }
@@ -43,7 +43,7 @@ func TestBadSettingsAreRefused(t *testing.T) {
 	} {
 		project := t.TempDir()
 		writeSettings(t, project, content)
-		if _, err := loadSettings(t.TempDir(), project); err == nil {
+		if _, err := loadSettings(t.TempDir(), project, nil); err == nil {
 			t.Errorf("accepted %s", content)
 		}
 	}

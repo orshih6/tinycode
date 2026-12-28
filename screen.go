@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"unicode"
 )
 
@@ -29,12 +30,24 @@ const (
 //	tool calls      a green dot and a bold name (red if it failed)
 //	results, notes  grey
 type Screen struct {
-	w       io.Writer
-	color   bool
-	indent  string // for the lines of a sub-agent
-	quiet   bool   // a sub-agent's text goes to the main agent, not to the user
-	waiting bool
-	writing bool
+	mu       *sync.Mutex // sub-agents can print at the same time; shared by all their screens
+	w        io.Writer
+	color    bool
+	indent   string // for the lines of a sub-agent
+	quiet    bool   // a sub-agent's text goes to the main agent, not to the user
+	parallel bool   // others print too, so "thinking…" could not be removed again
+	waiting  bool
+	writing  bool
+}
+
+func newScreen(w io.Writer, color bool) *Screen {
+	return &Screen{mu: &sync.Mutex{}, w: w, color: color}
+}
+
+// lock is used as "defer s.lock()()": lock now, unlock at the end.
+func (s *Screen) lock() func() {
+	s.mu.Lock()
+	return s.mu.Unlock
 }
 
 func (s *Screen) style(code, text string) string {
@@ -70,6 +83,7 @@ func (s *Screen) Text(piece string) {
 	if s.quiet {
 		return
 	}
+	defer s.lock()()
 	s.stopWaiting()
 	if !s.writing {
 		s.writing = true
@@ -80,6 +94,7 @@ func (s *Screen) Text(piece string) {
 
 // EndText finishes the line after the last piece.
 func (s *Screen) EndText() {
+	defer s.lock()()
 	s.stopWaiting()
 	if s.writing {
 		s.writing = false
@@ -88,8 +103,11 @@ func (s *Screen) EndText() {
 }
 
 // Tool prints a call. If the user must decide, it shows everything: nobody
-// should say yes to something they cannot see.
-func (s *Screen) Tool(t Tool, args Args, all bool) {
+// should say yes to something they cannot see. Nothing else is printed until ask
+// has the answer, so the question always belongs to the call above it.
+func (s *Screen) Tool(t Tool, args Args, ask func() bool) bool {
+	defer s.lock()()
+	all := ask != nil
 	s.stopWaiting()
 	title := printable(t.Title(args))
 	short := oneLine(title, previewWidth)
@@ -103,10 +121,12 @@ func (s *Screen) Tool(t Tool, args Args, all bool) {
 	case all && short != title:
 		s.block("    ", "", title)
 	}
+	return ask == nil || ask()
 }
 
 // Result prints a short view of what a tool returned. /expand shows all of it.
 func (s *Screen) Result(run ToolRun, summary string, number int, failed bool) {
+	defer s.lock()()
 	code, text := dim, summary
 	if failed {
 		code = red
@@ -125,16 +145,17 @@ func (s *Screen) Result(run ToolRun, summary string, number int, failed bool) {
 }
 
 // Note prints a line from tinycode itself.
-func (s *Screen) Note(text string) { s.block("  ", dim, text) }
+func (s *Screen) Note(text string) { defer s.lock()(); s.block("  ", dim, text) }
 
 // Print prints normal text.
-func (s *Screen) Print(text string) { s.block("", "", text) }
+func (s *Screen) Print(text string) { defer s.lock()(); s.block("", "", text) }
 
 // Error prints a problem.
-func (s *Screen) Error(err error) { s.block("", red, "error: "+err.Error()) }
+func (s *Screen) Error(err error) { defer s.lock()(); s.block("", red, "error: "+err.Error()) }
 
 // API prints the text of a request or a response, for /show.
 func (s *Screen) API(text string) {
+	defer s.lock()()
 	s.stopWaiting()
 	title, body, _ := strings.Cut(printable(text), "\n")
 	fmt.Fprintf(s.w, "\n%s\n%s\n", s.style(yellow, title), s.style(dim, body))
@@ -142,7 +163,8 @@ func (s *Screen) API(text string) {
 
 // Wait shows that the model is thinking. The next output replaces it.
 func (s *Screen) Wait() {
-	if s.color {
+	defer s.lock()()
+	if s.color && !s.parallel {
 		s.waiting = true
 		fmt.Fprint(s.w, s.style(dim, s.indent+"  thinking…"))
 	}
@@ -157,7 +179,13 @@ func (s *Screen) stopWaiting() {
 
 // Inside is the screen of a sub-agent: a line on the left, and no text.
 func (s *Screen) Inside() *Screen {
-	return &Screen{w: s.w, color: s.color, indent: s.indent + "  │ ", quiet: true}
+	return &Screen{mu: s.mu, w: s.w, color: s.color, parallel: s.parallel, indent: s.indent + "  │ ", quiet: true}
+}
+
+// Numbered is the screen of one of several calls that run at the same time.
+// The number at the start of each line shows which call it belongs to.
+func (s *Screen) Numbered(n int) *Screen {
+	return &Screen{mu: s.mu, w: s.w, color: s.color, parallel: true, indent: fmt.Sprintf("%s%d ", s.indent, n), quiet: s.quiet}
 }
 
 // ToolRun is a finished tool call, kept so that /expand can show it in full.

@@ -123,8 +123,8 @@ func TestSubAgentHasItsOwnContext(t *testing.T) {
 	if _, err := os.Stat("ran"); err == nil {
 		t.Error("the sub-agent ran a command")
 	}
-	if a.model.Cost != 1 || a.model.Context != 10 {
-		t.Errorf("cost %v, context %d", a.model.Cost, a.model.Context)
+	if a.model.Meter.Cost() != 1 || a.model.Context != 10 {
+		t.Errorf("cost %v, context %d", a.model.Meter.Cost(), a.model.Context)
 	}
 }
 
