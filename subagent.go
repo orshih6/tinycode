@@ -119,7 +119,7 @@ func (a *Agent) delegate(ctx context.Context, name, task string) (string, error)
 // pick returns the tools of the helper. Tools that change things still ask you.
 func (h Helper) pick(sub *Agent, mcp []Tool) ([]Tool, error) {
 	if len(h.Tools) == 0 {
-		return readTools(), nil
+		return readTools(sub), nil
 	}
 	all := append(allTools(sub), mcp...)
 	var picked []Tool

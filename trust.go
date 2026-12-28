@@ -16,9 +16,16 @@ import (
 // run programs on your computer. tinycode shows you those and asks once. It asks
 // again when they change, also when the agent itself has changed them.
 
-// powers lists everything in the settings that can run something without asking you.
-func (s Settings) powers() []string {
+// powers lists everything in the settings that can run something without asking
+// you, or spend more of your money. now has the settings without this file.
+func (s Settings) powers(now Settings) []string {
 	var list []string
+	if s.Model != "" && s.Model != now.Model {
+		list = append(list, "use the model "+s.Model)
+	}
+	if now.MaxCost > 0 && s.MaxCost > now.MaxCost {
+		list = append(list, fmt.Sprintf("raise your limit for one chat from $%.2f to $%.2f", now.MaxCost, s.MaxCost))
+	}
 	if s.APIKeyHelper != "" {
 		list = append(list, "run at the start: "+s.APIKeyHelper)
 	}
@@ -67,7 +74,12 @@ func (t Trust) check(settingsFile string, powers []string) error {
 		return nil
 	}
 
-	question := settingsFile + " wants to:\n- " + strings.Join(powers, "\n- ") + "\nSay yes only if you know this project."
+	question := settingsFile + " wants to:"
+	for _, power := range powers {
+		// One line for each, or many empty lines could push the bad one off your screen.
+		question += "\n- " + strings.Join(strings.Fields(strings.ReplaceAll(power, "\n", " ↵ ")), " ")
+	}
+	question += "\nSay yes only if you know this project."
 	if t.ask == nil || !t.ask(question) {
 		return fmt.Errorf("you did not trust %s; remove these settings from it to go on", settingsFile)
 	}

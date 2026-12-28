@@ -43,7 +43,7 @@ The first hook protects `.env` files. The second formats every Go file after a c
 
 Your command gets:
 
-- **`$TOOL_PATH`**: the file, if the tool has one
+- **`$TOOL_PATH`**: the full path of the file, if the tool has one. A link is already followed. MCP tools have no `$TOOL_PATH`; look at stdin for those
 - **stdin**: the whole call as JSON
 
 ```json
@@ -93,7 +93,7 @@ So write the text for the model: say what is wrong **and what to do instead**.
 | Before `bash` | Read the command from stdin and refuse some of them |
 | After every tool | Write a log |
 
-A before hook for `write` and `edit` does not cover `bash`: the model could still run `echo B=2 >> .env`. For real protection, use the [sandbox](sandbox.md) too.
+A before hook for `write` and `edit` does not cover `bash`: the model could still run `echo B=2 >> .env`. And on a Mac, `.ENV` is the same file as `.env`, but `*.env` does not fit it. So a hook is good against mistakes, not against somebody who tries. The [sandbox](sandbox.md) is stronger, but it does not know your own rules.
 
 ## The code
 

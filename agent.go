@@ -150,7 +150,7 @@ func (a *Agent) tryTool(ctx context.Context, screen *Screen, run *ToolRun, argum
 	}
 	run.Detail = tool.detail(args)
 
-	if a.settings.denies(tool.Name, run.Detail) {
+	if a.settings.denies(tool.Name, args["command"]) {
 		screen.Tool(tool, args, nil)
 		return "", errors.New("settings.json does not allow this")
 	}

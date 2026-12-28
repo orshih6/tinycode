@@ -54,6 +54,8 @@ Why both? With only the prompt, a model sometimes starts too early. With only th
 
 `bash` is refused too, although many commands only read. Nobody can say that for sure by looking at a command.
 
+Not stopped: commands that were already running in the [background](background.md), and your own [hooks](hooks.md).
+
 ## The code
 
 [plan.go](../plan.go): `planPrompt` is the wish, `planTools` and `checkPlan` are the wall, and `plan` asks you.

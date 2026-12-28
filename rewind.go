@@ -47,7 +47,7 @@ func (a *Agent) rewind(number int) (Checkpoint, error) {
 		}
 	}
 	for i := len(a.changes) - 1; i >= from; i-- {
-		if err := a.changes[i].takeBack(); err != nil {
+		if err := a.changes[i].takeBack(a.settings.Sandbox); err != nil {
 			return point, err
 		}
 		a.changes = a.changes[:i]

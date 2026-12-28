@@ -18,22 +18,22 @@ func TestReadPartOfAFile(t *testing.T) {
 		{"f", "4", "99999999999", "d\n[lines 4-4 of 4]"},
 		{"empty", "", "", ""},
 	} {
-		if got, err := readFile(c.path, c.start, c.lines); err != nil || got != c.want {
+		if got, err := (&Agent{}).readFile(c.path, c.start, c.lines); err != nil || got != c.want {
 			t.Errorf("%+v: got %q, %v", c, got, err)
 		}
 	}
-	if got, _ := readFile("long", "", ""); !strings.HasSuffix(got, "[lines 1-500 of 600]") {
+	if got, _ := (&Agent{}).readFile("long", "", ""); !strings.HasSuffix(got, "[lines 1-500 of 600]") {
 		t.Error("a long file was not cut")
 	}
 	for _, start := range []string{"0", "5", "x"} {
-		if _, err := readFile("f", start, ""); err == nil {
+		if _, err := (&Agent{}).readFile("f", start, ""); err == nil {
 			t.Errorf("start %s was accepted", start)
 		}
 	}
 }
 
 func TestParseAcceptsNumbersAndOptionalArguments(t *testing.T) {
-	read, _ := findTool(readTools(), "read")
+	read, _ := findTool(readTools(&Agent{}), "read")
 	args, err := read.parse(`{"path":"f","start":12,"lines":null}`)
 	if err != nil || args["start"] != "12" || args["lines"] != "" {
 		t.Errorf("%v, %v", args, err)
@@ -52,20 +52,20 @@ func TestSearch(t *testing.T) {
 	os.WriteFile("sub/.git/b", []byte("needle"), 0o600)
 	os.WriteFile("binary", []byte("needle\x00"), 0o600)
 	os.Symlink(outside+"/secret", "link")
-	if got, err := search(context.Background(), "needle", ""); err != nil || got != "sub/a.go:2: the needle\n" {
+	if got, err := (&Agent{}).search(context.Background(), "needle", ""); err != nil || got != "sub/a.go:2: the needle\n" {
 		t.Errorf("got %q, %v", got, err)
 	}
-	if got, _ := search(context.Background(), "nothing like this", ""); got != noMatches {
+	if got, _ := (&Agent{}).search(context.Background(), "nothing like this", ""); got != noMatches {
 		t.Errorf("got %q", got)
 	}
-	if _, err := search(context.Background(), "(", ""); err == nil {
+	if _, err := (&Agent{}).search(context.Background(), "(", ""); err == nil {
 		t.Error("a bad pattern was accepted")
 	}
-	if _, err := search(context.Background(), "x", "missing"); err == nil {
+	if _, err := (&Agent{}).search(context.Background(), "x", "missing"); err == nil {
 		t.Error("a missing folder was accepted")
 	}
 	os.WriteFile("many", []byte(strings.Repeat("hit\n", 150)), 0o600)
-	if got, _ := search(context.Background(), "hit", "many"); strings.Count(got, "many:") != maxMatches || !strings.Contains(got, "stopped at") {
+	if got, _ := (&Agent{}).search(context.Background(), "hit", "many"); strings.Count(got, "many:") != maxMatches || !strings.Contains(got, "stopped at") {
 		t.Error("the number of matches is not limited")
 	}
 }

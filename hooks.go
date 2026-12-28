@@ -12,7 +12,7 @@ import (
 // Hook is your own command that runs before or after a tool. The model can forget
 // an instruction in AGENTS.md; a hook is code, so it always runs.
 //
-// The command gets the call as JSON on stdin, and the file, if there is one, in $TOOL_PATH.
+// The command gets the call as JSON on stdin, and the full path of the file, if there is one, in $TOOL_PATH.
 type Hook struct {
 	Tools   []string `json:"tools"` // for which tools; all of them if empty
 	Command string   `json:"command"`
@@ -55,7 +55,13 @@ func (h Hook) run(ctx context.Context, tool string, args Args, arguments, result
 	if err != nil {
 		return err.Error(), err
 	}
-	output, err := runProgram(ctx, []string{"bash", "-c", h.Command}, []string{"TOOL_PATH=" + args["path"]}, string(input))
+	path := args["path"]
+	if path != "" {
+		if real, err := realPath(path); err == nil { // not the name of a link to the file
+			path = real
+		}
+	}
+	output, err := runProgram(ctx, []string{"bash", "-c", h.Command}, []string{"TOOL_PATH=" + path}, string(input))
 	if output = strings.TrimSpace(truncate(output)); output == "" && err != nil {
 		output = h.Command + ": " + err.Error()
 	}

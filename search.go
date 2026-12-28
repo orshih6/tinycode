@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -19,7 +18,7 @@ const (
 
 // search is a small grep. It returns only the lines that match, so the model can
 // find a place in the code without reading whole files into its context.
-func search(ctx context.Context, pattern, root string) (string, error) {
+func (a *Agent) search(ctx context.Context, pattern, root string) (string, error) {
 	re, err := regexp.Compile(pattern)
 	if err != nil {
 		return "", err
@@ -50,7 +49,7 @@ func search(ctx context.Context, pattern, root string) (string, error) {
 		if err != nil || !info.Mode().IsRegular() || info.Size() > maxSearchFile {
 			return nil
 		}
-		data, err := os.ReadFile(path)
+		data, err := a.settings.Sandbox.readForSearch(path)
 		if err != nil || bytes.IndexByte(data, 0) >= 0 { // a zero byte means a binary file
 			return nil
 		}

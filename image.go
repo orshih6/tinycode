@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -44,7 +43,7 @@ func (a *Agent) addImage(ctx context.Context, path string) error {
 		// It would refuse every later request too, because the image stays in the list.
 		return fmt.Errorf("the model %s cannot see images", a.model.Name)
 	}
-	data, err := os.ReadFile(path)
+	data, err := a.settings.Sandbox.readFile(path)
 	if err != nil {
 		return err
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -68,7 +69,7 @@ func findTool(tools []Tool, name string) (Tool, bool) {
 }
 
 // readTools cannot change anything, so they do not ask. Sub-agents get only these.
-func readTools() []Tool {
+func readTools(a *Agent) []Tool {
 	return []Tool{
 		{
 			Name:        "read",
@@ -80,7 +81,7 @@ func readTools() []Tool {
 			},
 			NeedsApproval: outside,
 			Run: func(_ context.Context, args Args) (string, error) {
-				return readFile(args["path"], args["start"], args["lines"])
+				return a.readFile(args["path"], args["start"], args["lines"])
 			},
 			Title: func(args Args) string {
 				title := shortPath(args["path"])
@@ -100,7 +101,7 @@ func readTools() []Tool {
 			},
 			NeedsApproval: func(args Args) bool { return args["path"] != "" && outside(args) },
 			Run: func(ctx context.Context, args Args) (string, error) {
-				return search(ctx, args["pattern"], args["path"])
+				return a.search(ctx, args["pattern"], args["path"])
 			},
 			Title: func(args Args) string {
 				if args["path"] == "" {
@@ -120,7 +121,7 @@ func readTools() []Tool {
 
 // allTools is the full list for the main agent. To add a tool, add an entry here.
 func allTools(a *Agent) []Tool {
-	tools := append(readTools(),
+	tools := append(readTools(a),
 		Tool{
 			Name:        "bash",
 			Description: "Run a shell command in the working directory and return stdout and stderr together. Each call is a new shell that starts in the working directory, so do not cd there, and variables do not carry over. Stops after 2 minutes. Use it to list files, run tests and use git.",
@@ -155,12 +156,7 @@ func allTools(a *Agent) []Tool {
 			},
 			NeedsApproval: always,
 			Run: func(_ context.Context, args Args) (string, error) {
-				return "ok", a.change(args["path"], func() error {
-					if err := os.MkdirAll(filepath.Dir(args["path"]), 0o755); err != nil {
-						return err
-					}
-					return os.WriteFile(args["path"], []byte(args["content"]), 0o644)
-				})
+				return "ok", a.change(args["path"], func([]byte) ([]byte, error) { return []byte(args["content"]), nil })
 			},
 			Title:   func(args Args) string { return shortPath(args["path"]) },
 			Detail:  func(args Args) string { return prefixLines("+ ", args["content"]) },
@@ -176,7 +172,12 @@ func allTools(a *Agent) []Tool {
 			},
 			NeedsApproval: always,
 			Run: func(_ context.Context, args Args) (string, error) {
-				return "ok", a.change(args["path"], func() error { return editFile(args["path"], args["old"], args["new"]) })
+				if _, err := os.Stat(args["path"]); err != nil {
+					return "", err
+				}
+				return "ok", a.change(args["path"], func(now []byte) ([]byte, error) {
+					return replaceOnce(now, args["old"], args["new"])
+				})
 			},
 			Title:  func(args Args) string { return shortPath(args["path"]) },
 			Detail: func(args Args) string { return prefixLines("- ", args["old"]) + "\n" + prefixLines("+ ", args["new"]) },
@@ -219,11 +220,11 @@ func allTools(a *Agent) []Tool {
 }
 
 // readFile returns part of a file. If there is more, it says so at the end.
-func readFile(path, start, count string) (string, error) {
+func (a *Agent) readFile(path, start, count string) (string, error) {
 	if isImage(path) {
 		return "", errors.New("this is an image; use the look tool")
 	}
-	data, err := os.ReadFile(path)
+	data, err := a.settings.Sandbox.readFile(path)
 	if err != nil {
 		return "", err
 	}
@@ -287,22 +288,14 @@ func runProgram(ctx context.Context, argv, env []string, input string) (string, 
 	return string(out), err
 }
 
-func editFile(path, old, new string) error {
-	info, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
+func replaceOnce(data []byte, old, new string) ([]byte, error) {
 	if old == "" {
-		return fmt.Errorf("old must not be empty")
+		return nil, errors.New("old must not be empty")
 	}
-	if n := strings.Count(string(data), old); n != 1 {
-		return fmt.Errorf("old must appear exactly once in %s, found %d", path, n)
+	if n := bytes.Count(data, []byte(old)); n != 1 {
+		return nil, fmt.Errorf("old must appear exactly once in the file, found %d", n)
 	}
-	return os.WriteFile(path, []byte(strings.Replace(string(data), old, new, 1)), info.Mode().Perm())
+	return bytes.Replace(data, []byte(old), []byte(new), 1), nil
 }
 
 // parse reads the arguments and checks them. Models do send broken JSON sometimes.

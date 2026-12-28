@@ -144,14 +144,21 @@ func TestErrorInsideStatus200(t *testing.T) {
 func TestEditNeedsExactlyOneMatch(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "f")
 	os.WriteFile(path, []byte("one two two"), 0o600)
-	if editFile(path, "two", "x") == nil || editFile(path, "none", "x") == nil || editFile(path, "", "x") == nil {
+	a, _ := newTestAgent(t, true)
+	edit, _ := findTool(a.tools, "edit")
+	try := func(path, old, new string) error {
+		_, err := edit.Run(t.Context(), Args{"path": path, "old": old, "new": new})
+		return err
+	}
+	if try(path, "two", "x") == nil || try(path, "none", "x") == nil || try(path, "", "x") == nil || try("missing", "a", "b") == nil {
 		t.Error("a bad edit was accepted")
 	}
-	if err := editFile(path, "one", "1"); err != nil {
+	if err := try(path, "one", "1"); err != nil {
 		t.Fatal(err)
 	}
-	if data, _ := os.ReadFile(path); string(data) != "1 two two" {
-		t.Errorf("content = %q", data)
+	info, _ := os.Stat(path)
+	if data, _ := os.ReadFile(path); string(data) != "1 two two" || info.Mode().Perm() != 0o600 {
+		t.Errorf("content = %q, %v", data, info.Mode())
 	}
 }
 

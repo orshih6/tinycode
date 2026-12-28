@@ -55,7 +55,7 @@ func loadSettings(home, project string, ask func(question string) bool) (Setting
 			return s, err
 		}
 		if i > 0 { // a file in the project may come from somebody else
-			if err := trust.check(file, top.powers()); err != nil {
+			if err := trust.check(file, top.powers(s)); err != nil {
 				return s, err
 			}
 		}
@@ -139,12 +139,16 @@ func (s Settings) apiKey() (string, error) {
 	return key, nil
 }
 
-func (s Settings) allows(tool, detail string) bool { return matches(s.Permissions.Allow, tool, detail) }
-func (s Settings) denies(tool, detail string) bool { return matches(s.Permissions.Deny, tool, detail) }
+func (s Settings) allows(tool, command string) bool {
+	return matches(s.Permissions.Allow, tool, command)
+}
+func (s Settings) denies(tool, command string) bool {
+	return matches(s.Permissions.Deny, tool, command)
+}
 
 // matches compares whole commands only. A rule for the start of a command would
 // be unsafe: "go test; rm -rf ~" also starts with "go test".
-func matches(rules []string, tool, detail string) bool {
+func matches(rules []string, tool, command string) bool {
 	return slices.Contains(rules, tool) ||
-		tool == "bash" && slices.Contains(rules, "bash("+detail+")")
+		tool == "bash" && slices.Contains(rules, "bash("+command+")")
 }

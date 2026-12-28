@@ -17,10 +17,11 @@ import (
 const maxFiles = 20_000
 
 // projectFiles returns the names for the list after "@". Git knows best which
-// files belong to the project; without git we look ourselves.
+// files belong to the project; without git we look ourselves. fsmonitor is a program
+// that a project's git settings can name, and git would run it here.
 func projectFiles() []string {
 	var files []string
-	if out, err := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard").Output(); err == nil {
+	if out, err := exec.Command("git", "-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard").Output(); err == nil {
 		files = strings.Split(strings.Trim(string(out), "\x00"), "\x00")
 	} else {
 		_ = filepath.WalkDir(".", func(path string, entry fs.DirEntry, err error) error {
@@ -73,7 +74,7 @@ func (a *Agent) attach(ctx context.Context, prompt string) error {
 			names = append(names, path)
 			continue
 		}
-		content, err := readFile(path, "", "")
+		content, err := a.readFile(path, "", "")
 		if err != nil {
 			return err
 		}

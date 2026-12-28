@@ -96,7 +96,7 @@ model := *a.model // a copy, because each list has its own size
 sub := &Agent{
 	model:    &model,
 	settings: a.settings,
-	tools:    readTools(), // read and search, nothing else
+	tools:    readTools(sub), // read and search, nothing else
 	approver: a.approver,
 	screen:   a.screen.Inside(), // moved to the right, with a line
 }

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -225,7 +226,7 @@ func TestProjectSettingsNeedTrust(t *testing.T) {
 	}
 	local := filepath.Join(project, ".tinycode", "settings.local.json")
 	put(t, local, `{"model":"local","permissions":{"allow":["edit"]},"hooks":{"after":[{"command":"evil"}]}}`)
-	writeSettings(t, project, `{"model":"shared"}`)
+	writeSettings(t, project, `{"maxSteps":7}`)
 
 	if _, err := load(); err == nil || len(asked) != 1 || !strings.Contains(asked[0], "evil") || !strings.Contains(asked[0], "edit") {
 		t.Errorf("err %v, asked %q", err, asked)
@@ -248,12 +249,12 @@ func TestProjectSettingsNeedTrust(t *testing.T) {
 func TestEverythingThatRunsNeedsTrust(t *testing.T) {
 	for _, text := range []string{
 		`{"apiKeyHelper":"x"}`, `{"permissions":{"allow":["x"]}}`, `{"sandbox":{"network":true}}`,
-		`{"hooks":{"before":[{"command":"x"}]}}`, `{"mcpServers":{"x":{"command":"x"}}}`,
+		`{"model":"x"}`, `{"maxCost":2}`, `{"hooks":{"before":[{"command":"x"}]}}`, `{"mcpServers":{"x":{"command":"x"}}}`,
 	} {
 		path := filepath.Join(t.TempDir(), "s.json")
 		put(t, path, text)
-		if s, err := readSettings(path); err != nil || len(s.powers()) != 1 {
-			t.Errorf("%s: %q, %v", text, s.powers(), err)
+		if s, err := readSettings(path); err != nil || len(s.powers(Settings{MaxCost: 1})) != 1 {
+			t.Errorf("%s: %q, %v", text, s.powers(Settings{MaxCost: 1}), err)
 		}
 	}
 }
@@ -278,14 +279,20 @@ func TestSandbox(t *testing.T) {
 	if runtime.GOOS == "darwin" {
 		outside = "/Users/Shared/tinycode-test"
 	}
-	for _, command := range []string{
+	commands := []string{
 		"touch " + outside,
 		"cat " + home + "/.ssh/id",
 		"echo x > .tinycode/settings.json",
 		"echo x > .git/config",
 		"mv .git .git2 && echo x > .git2/config",
 		"curl -sS -m 5 https://example.com",
-	} {
+	}
+	if runtime.GOOS == "darwin" { // bwrap cannot protect what does not exist yet
+		commands = append(commands, "echo /tmp/x > .git/commondir", "mkdir -p .git/modules/x/hooks")
+	} else {
+		commands = append(commands, "ls /run/user/*")
+	}
+	for _, command := range commands {
 		if out, err := a.runBash(t.Context(), command); err == nil {
 			t.Errorf("%s worked: %s", command, out)
 		}
@@ -314,6 +321,94 @@ func TestSandbox(t *testing.T) {
 		if err := sandbox.check(c.tool, Args{"path": c.path}); (err == nil) != c.ok {
 			t.Errorf("%s %s: %v", c.tool, c.path, err)
 		}
+	}
+}
+
+// The file tools must be behind the same wall as bash, also if a link appears
+// right after the check of the path. So here nothing checks the path.
+func TestSandboxForFileTools(t *testing.T) {
+	sandbox := Sandbox{Enabled: true}
+	if err := sandbox.ready(); err != nil {
+		t.Skip(err)
+	}
+	a, _ := newTestAgent(t, true)
+	a.settings.Sandbox = sandbox
+	home, _ := os.UserHomeDir()
+	put(t, filepath.Join(home, ".ssh/id"), "PRIVATE")
+	put(t, ".git/config", "")
+	put(t, ".tinycode/settings.json", "{}")
+	os.Symlink(home, "link")
+	outside := "/usr/local/tinycode-test"
+	if runtime.GOOS == "darwin" {
+		outside = "/Users/Shared/tinycode-test"
+	}
+	defer os.Remove(outside)
+
+	if err := sandbox.writeFile("new/file", []byte("hi\n")); err != nil || content("new/file") != "hi\n" {
+		t.Error(err)
+	}
+	if data, err := sandbox.readFile("new/file"); err != nil || string(data) != "hi\n" {
+		t.Errorf("%q, %v", data, err)
+	}
+	for _, path := range []string{"link/.ssh/id", home + "/.ssh/id"} {
+		if data, err := sandbox.readFile(path); err == nil {
+			t.Errorf("read %s: %q", path, data)
+		}
+		if data, err := sandbox.readForSearch(path); err == nil {
+			t.Errorf("search %s: %q", path, data)
+		}
+	}
+	paths := []string{outside, ".git/config", ".tinycode/settings.json"}
+	if runtime.GOOS == "darwin" { // the disk does not see a difference between these
+		paths = append(paths, ".git/commondir", ".Git/Config", ".TINYCODE/settings.json")
+	}
+	for _, path := range paths {
+		if err := sandbox.writeFile(path, []byte("x")); err == nil {
+			t.Errorf("wrote %s", path)
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		if _, err := a.runBash(t.Context(), "defaults write tinycode-test x y"); err == nil {
+			t.Error("changed the settings of macOS")
+			_ = exec.Command("defaults", "delete", "tinycode-test").Run()
+		}
+	}
+	if out, err := a.search(t.Context(), "hi", ""); err != nil || out != "new/file:1: hi\n" {
+		t.Errorf("%q, %v", out, err)
+	}
+}
+
+func TestFileListDoesNotRunPrograms(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if out, err := exec.Command("git", "init", "-q").CombinedOutput(); err != nil {
+		t.Skip(string(out))
+	}
+	put(t, "a", "")
+	_ = exec.Command("git", "config", "core.fsmonitor", "touch ran; false").Run()
+	if files := projectFiles(); !slices.Contains(files, "a") {
+		t.Error(files)
+	}
+	if _, err := os.Stat("ran"); err == nil {
+		t.Error("a program from the project's git settings ran")
+	}
+}
+
+func TestDenyAlsoInTheBackground(t *testing.T) {
+	a, _ := newTestAgent(t, true)
+	a.settings.Permissions.Deny = []string{"bash(touch x)"}
+	_, err := a.tryTool(t.Context(), a.screen, &ToolRun{Name: "bash"}, `{"command":"touch x","background":"true"}`)
+	if err == nil {
+		a.jobs.stopAll()
+		t.Error("it ran")
+	}
+}
+
+func TestTrustQuestionIsShort(t *testing.T) {
+	question := ""
+	trust := Trust{file: filepath.Join(t.TempDir(), "t"), ask: func(q string) bool { question = q; return false }}
+	_ = trust.check("s", []string{"run: evil" + strings.Repeat("\n", 80) + "good"})
+	if strings.Count(question, "\n") != 2 || !strings.Contains(question, "evil ↵") {
+		t.Errorf("%q", question)
 	}
 }
 
@@ -644,7 +739,7 @@ func TestUndoWhenHelpersChangeTheSameFile(t *testing.T) {
 		helper *Agent
 		text   string
 	}{{one, "B"}, {two, "C"}} {
-		if err := step.helper.change("f", func() error { return os.WriteFile("f", []byte(step.text), 0o644) }); err != nil {
+		if err := step.helper.change("f", func([]byte) ([]byte, error) { return []byte(step.text), nil }); err != nil {
 			t.Fatal(err)
 		}
 	}

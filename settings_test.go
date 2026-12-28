@@ -17,12 +17,12 @@ func writeSettings(t *testing.T, dir, content string) {
 
 func TestProjectSettingsWin(t *testing.T) {
 	home, project := t.TempDir(), t.TempDir()
-	if s, err := loadSettings(home, project, nil); err != nil || s.Model == "" || s.MaxSteps != 50 {
+	if s, err := loadSettings(home, project, func(string) bool { return true }); err != nil || s.Model == "" || s.MaxSteps != 50 {
 		t.Fatalf("defaults: %+v, %v", s, err)
 	}
 	writeSettings(t, home, `{"model":"mine","maxSteps":7,"permissions":{"allow":["edit"],"deny":["write"]}}`)
 	writeSettings(t, project, `{"model":"theirs","permissions":{"deny":["bash"]}}`)
-	s, err := loadSettings(home, project, nil)
+	s, err := loadSettings(home, project, func(string) bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}

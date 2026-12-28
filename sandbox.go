@@ -1,12 +1,16 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"time"
 )
 
 // Sandbox limits what the agent can reach, also when you said yes to a command.
@@ -29,14 +33,23 @@ var secrets = []string{
 	".tinycode/settings.json", ".tinycode/sessions", "Library/Keychains",
 }
 
-// Files in the project that run code later, outside of the sandbox.
-var protected = []string{".tinycode", ".git/hooks", ".git/config"}
+// Files in the project that run code later, outside of the sandbox. The last four
+// tell git where else to look for hooks and settings.
+var protected = []string{
+	".tinycode", ".git/hooks", ".git/config",
+	".git/config.worktree", ".git/commondir", ".git/modules", ".git/worktrees",
+}
+
+// On Linux a program can also talk to these without a network, and they start
+// programs outside of the sandbox.
+var linuxSockets = []string{"/run/user", "/run/dbus", "/run/docker.sock", "/run/podman"}
 
 // On macOS the last rule that fits wins.
 const macRules = `(version 1)
 (allow default)
 (deny file-write*)
 (allow file-write* (subpath (param "PROJECT")) (subpath (param "TEMP")) (subpath "/private/tmp") (subpath "/dev"))
+(deny user-preference-write)
 (deny lsopen)
 (deny appleevent-send)
 (deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc"))
@@ -112,9 +125,10 @@ func (s Sandbox) linux(wd, temp string, noRead, noWrite []string) []string {
 	}
 	if !s.Network {
 		args = append(args, "--unshare-net")
+		noRead = append(noRead, linuxSockets...)
 	}
 	for _, path := range noWrite {
-		args = append(args, "--ro-bind-try", path, path)
+		args = append(args, "--ro-bind-try", path, path) // it can protect only what exists already
 	}
 	for _, path := range noRead {
 		if info, err := os.Stat(path); err != nil {
@@ -128,8 +142,76 @@ func (s Sandbox) linux(wd, temp string, noRead, noWrite []string) []string {
 	return args
 }
 
-// check refuses file tools that want to leave the project. They run inside
-// tinycode itself, so the operating system does not stop them.
+// readFile and writeFile are for the file tools. With the sandbox on, a small
+// program opens the file, so the same wall is around it. Checking the path is not
+// enough: right after the check, a command in the background could put a link there.
+func (s Sandbox) readFile(path string) ([]byte, error) {
+	if !s.Enabled {
+		return os.ReadFile(path)
+	}
+	if _, err := os.Stat(path); err != nil {
+		return nil, err // clearer than the message of cat
+	}
+	return s.run(nil, "cat", "--", path)
+}
+
+func (s Sandbox) writeFile(path string, data []byte) error {
+	if !s.Enabled {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(path, data, 0o644) // an existing file keeps its permissions
+	}
+	_, err := s.run(data, "bash", "-c", `mkdir -p -- "$1" && cat > "$2"`, "bash", filepath.Dir(path), path)
+	return err
+}
+
+// readForSearch is faster, because search reads many files. Go itself refuses
+// links that lead out of the project here, but it does not know our other rules.
+func (s Sandbox) readForSearch(path string) ([]byte, error) {
+	if !s.Enabled {
+		return os.ReadFile(path)
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return nil, err
+	}
+	local := path
+	if filepath.IsAbs(path) {
+		if local, err = filepath.Rel(wd, path); err != nil {
+			return nil, err
+		}
+	}
+	if !filepath.IsLocal(local) {
+		return s.readFile(path) // the folder with your skills
+	}
+	project, err := os.OpenRoot(wd)
+	if err != nil {
+		return nil, err
+	}
+	defer project.Close()
+	return project.ReadFile(local)
+}
+
+func (s Sandbox) run(input []byte, argv ...string) ([]byte, error) {
+	argv, err := s.wrap(argv...)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Stdin = bytes.NewReader(input)
+	out, err := cmd.Output()
+	var failed *exec.ExitError
+	if errors.As(err, &failed) && len(failed.Stderr) > 0 {
+		err = errors.New(strings.TrimSpace(string(failed.Stderr)))
+	}
+	return out, err
+}
+
+// check refuses file tools that want to leave the project, with a clear message.
+// The sandbox alone would let them read other files, as it does for bash.
 func (s Sandbox) check(tool string, args Args) error {
 	if !s.Enabled {
 		return nil

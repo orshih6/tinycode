@@ -19,24 +19,25 @@ type Change struct {
 
 var oneChange sync.Mutex
 
-// change runs do, which changes one file, and saves what is needed to undo it.
-func (a *Agent) change(path string, do func() error) error {
+// change gives the content of a file to edit, writes what it returns, and saves
+// what is needed to undo it.
+func (a *Agent) change(path string, edit func(now []byte) ([]byte, error)) error {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return err
 	}
 	oneChange.Lock() // two sub-agents must not change the same file at the same time
 	defer oneChange.Unlock()
-	before, err := os.ReadFile(path)
+	before, err := a.settings.Sandbox.readFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	existed := err == nil
-	if err := do(); err != nil {
+	after, err := edit(before)
+	if err != nil {
 		return err
 	}
-	after, err := os.ReadFile(path)
-	if err != nil {
+	if err := a.settings.Sandbox.writeFile(path, after); err != nil {
 		return err
 	}
 	main := a.main() // you undo in the main chat, also what a sub-agent did
@@ -59,7 +60,7 @@ func (a *Agent) undo() (string, error) {
 	if !bytes.Equal(now, last.After) {
 		return "", errors.New(shortPath(last.Path) + " has changed since then, so undo would lose newer work")
 	}
-	if err := last.takeBack(); err != nil {
+	if err := last.takeBack(a.settings.Sandbox); err != nil {
 		return "", err
 	}
 	a.changes = a.changes[:len(a.changes)-1]
@@ -71,11 +72,11 @@ func (a *Agent) undo() (string, error) {
 	return shortPath(last.Path), nil
 }
 
-func (c Change) takeBack() error {
+func (c Change) takeBack(s Sandbox) error {
 	if !c.Existed {
 		return os.Remove(c.Path)
 	}
-	return os.WriteFile(c.Path, c.Before, 0o644) // an existing file keeps its permissions
+	return s.writeFile(c.Path, c.Before)
 }
 
 // main is the agent that you talk to: for a sub-agent, the one that started it.
