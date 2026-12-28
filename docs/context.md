@@ -12,6 +12,8 @@ tinycode shows its size after every answer:
 [context 1573 tokens, 1408 from cache · $0.0002 so far]
 ```
 
+For the JSON of each step, read [Compaction and memory, step by step](context-example.md).
+
 ## 1. Cut long tool output
 
 One `cat` of a big file could fill the context. `truncate` in [tools.go](../tools.go) keeps the first and last 15 KB and cuts the middle. The end matters because errors are often there.

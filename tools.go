@@ -87,7 +87,7 @@ func defaultTools() []Tool {
 		},
 		{
 			Name:          "remember",
-			Description:   "Save one short fact for future chats in this project. Use it when the user asks you to remember something. Never save passwords or keys.",
+			Description:   "Save one short fact for future chats in this project. Use it only when the user says to remember something, not for things they just mention. Never save passwords or keys.",
 			Params:        []Param{{"fact", "The fact, in one sentence"}},
 			NeedsApproval: always,
 			Describe:      func(args Args) string { return args["fact"] },
