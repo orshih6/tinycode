@@ -29,6 +29,7 @@ Content-Type: application/json
 ```json
 {
   "model": "deepseek/deepseek-v4.1-flash-1214",
+  "stream": true,
   "messages": [
     {
       "role": "system",
@@ -59,7 +60,8 @@ Content-Type: application/json
 ```
 
 - `messages`: the conversation so far.
-- `tools`: what the model may ask for. `read`, `write` and `edit` are sent in the same way.
+- `tools`: what the model may ask for. The other tools are sent in the same way; see [Tools](tools.md).
+- `stream`: send the answer in small pieces while it is being written. The responses below are shown after the pieces are joined; see [Streaming](streaming.md).
 
 ## Step 2 · Response 1: provider ➜ laptop
 
@@ -107,6 +109,7 @@ The first two messages are the same as before. The last two are **new**.
 ```json
 {
   "model": "deepseek/deepseek-v4.1-flash-1214",
+  "stream": true,
   "messages": [
     {
       "role": "system",
@@ -171,3 +174,32 @@ The first two messages are the same as before. The last two are **new**.
 | no `tool_calls`, `finish_reason: "stop"` | "I am done" | Shows the answer and ends the loop |
 
 To see this for your own question, run `tinycode -show "your question"`.
+
+## Where it is in the code
+
+| Step | Function | File |
+|---|---|---|
+| The loop: call, run tools, call again | `Run` | [agent.go](../agent.go) |
+| Build the request and send it | `Call` | [model.go](../model.go) |
+| Describe the tools as JSON | `toolSchemas` | [model.go](../model.go) |
+| Join the pieces of the response | `readStream` | [stream.go](../stream.go) |
+| Run one tool | `runTool` | [agent.go](../agent.go) |
+
+This is the loop with everything else taken out:
+
+```go
+for step := 0; step < a.settings.MaxSteps; step++ {
+	reply, err := a.model.Call(ctx, a.messages, a.tools, a.screen.Text)
+	a.messages = append(a.messages, reply.Raw)
+
+	if len(reply.ToolCalls) == 0 {
+		return nil // done
+	}
+	for _, call := range reply.ToolCalls {
+		output := a.runTool(ctx, call.Function.Name, call.Function.Arguments)
+		a.add(Message{Role: "tool", ToolCallID: call.ID, Content: output})
+	}
+}
+```
+
+Next: [Tools](tools.md)

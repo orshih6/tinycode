@@ -47,19 +47,20 @@ sequenceDiagram
     H->>U: Fixed.
 ```
 
-To see the JSON of every step, read [What is sent to the provider](docs/api-calls.md).
+**To learn how each part works, with the raw JSON, read the [docs](docs/README.md).**
 
 ## The parts
 
-| Part | What it does | Where |
-|---|---|---|
-| **Loop** | Calls the model until it stops asking for tools | `Run` in [agent.go](agent.go) |
-| **Messages** | The memory. Models remember nothing, so the whole list is sent each time | `messages` in [agent.go](agent.go) |
-| **Tools** | `bash`, `read`, `write`, `edit`, `remember`. The model sees only a name, a description and the arguments | [tools.go](tools.go) |
-| **Model** | One HTTP request to OpenRouter | [model.go](model.go) |
-| **Permission** | Asks you before anything that can change your computer | `approver` in [main.go](main.go) |
-| **Context** | Keeps the message list small, and remembers facts for the next chat | [context.go](context.go) |
-| **Settings** | Your choices, read once at the start | [settings.go](settings.go) |
+| Part | What it does | Code | Explained |
+|---|---|---|---|
+| **Loop** | Calls the model until it stops asking for tools | [agent.go](agent.go) | [API calls](docs/api-calls.md) |
+| **Model** | One HTTP request; the answer comes in pieces | [model.go](model.go), [stream.go](stream.go) | [Streaming](docs/streaming.md) |
+| **Tools** | `read`, `search`, `bash`, `write`, `edit`, `remember`, `todo`, `agent` | [tools.go](tools.go), [search.go](search.go), [undo.go](undo.go) | [Tools](docs/tools.md) |
+| **Context** | Keeps the message list small | [context.go](context.go) | [Context](docs/context.md) |
+| **Memory** | Facts and saved chats | [memory.go](memory.go), [session.go](session.go) | [Memory](docs/memory.md) |
+| **Sub-agent** | A helper with its own message list | [subagent.go](subagent.go) | [Sub-agents](docs/subagents.md) |
+| **Chat** | Commands, and the question before a tool runs | [chat.go](chat.go), [screen.go](screen.go) | |
+| **Settings** | Your choices, read once at the start | [settings.go](settings.go) | below |
 
 Three ideas that are easy to miss:
 
@@ -75,23 +76,35 @@ export OPENROUTER_API_KEY=...        # https://openrouter.ai/keys
 
 tinycode                             # chat
 tinycode "explain this project"      # one task, then exit
+tinycode -continue                   # go on with the last chat
 tinycode -show "count the go files"  # print every API call: the best way to learn
 tinycode -model z-ai/glm-5.4         # another model
 ```
 
-Tool calls are shown short, and the full text is one command away:
+Each kind of text has its own color, and long results are shortened:
 
 ```
-● bash ls
-  ⎿ LICENSE
-    README.md
-    agent.go
-    … +9 lines · call 1
+> run the tests                      what you type: light blue
 
-> /expand 1
+● bash go test -v ./...              a tool call: green dot, bold name
+  ⎿ === RUN   TestSum                its result: grey
+    --- PASS: TestSum (0.00s)
+    PASS
+    … +1 line · /expand 1
 ```
 
-This changes only your screen; the model always gets the full result. In the chat, `/expand` alone opens the last call, `/show` prints the text of every API request and response, `/compact` makes a summary, `/clear` starts again, `/exit` quits and Ctrl-C stops the current turn.
+This changes only your screen; the model always gets the full result. When tinycode asks for permission, it shows the whole command or change.
+
+| Command | |
+|---|---|
+| `/show` | Show or hide the text of every API call |
+| `/expand [n]` | Show a tool call in full |
+| `/undo` | Take back the last file change |
+| `/todo` | Show the plan |
+| `/compact` | Replace the conversation with a summary |
+| `/clear` | Start a new chat |
+| `/sessions`, `/resume [n]` | List the saved chats, go on with one |
+| `/exit` | Quit. Ctrl-C stops only the current turn |
 
 ## Settings
 
@@ -111,6 +124,7 @@ Each step wins over the one before it. `allow` and `deny` lists are added togeth
 {
   "model": "deepseek/deepseek-v4.1-flash-1214",
   "maxSteps": 50,
+  "clearAt": 50000,
   "compactAt": 100000,
   "apiKeyHelper": "security find-generic-password -s openrouter -w",
   "permissions": {
@@ -120,29 +134,31 @@ Each step wins over the one before it. `allow` and `deny` lists are added togeth
 }
 ```
 
+- **`clearAt`** and **`compactAt`** are sizes in tokens; see [Context](docs/context.md).
 - **`apiKeyHelper`** is a command that prints your key, so the key is not in this file. `OPENROUTER_API_KEY` wins if it is set.
 - **`allow`** runs without asking, **`deny`** never runs, and everything else asks you. `deny` wins, even over `-yolo`.
 - A rule is a tool name (`edit`) or one exact command (`bash(go test ./...)`). Denying one command is not real protection, because the model can write it another way; deny `bash` itself for that.
 - `allow` and `apiKeyHelper` work only in your own file. If not, a project you download could run commands on your computer.
 
-For instructions in plain words, put an `AGENTS.md` or `CLAUDE.md` in the project. It is added to the system prompt.
+For instructions in plain words, put an `AGENTS.md` or `CLAUDE.md` in the project. It is added to the system prompt. Instructions for all your projects go in `~/.tinycode/AGENTS.md`.
 
 **Safety:** a command you allow runs with your full user rights; there is no sandbox. `-yolo` stops asking, so use it only in a folder or container you can lose. Files the agent reads are sent to OpenRouter and the model's provider.
 
 ## Read the code in this order
 
 1. `Run` in [agent.go](agent.go): the loop
-2. [model.go](model.go): what is sent and what comes back
+2. [model.go](model.go) and [stream.go](stream.go): what is sent and what comes back
 3. [tools.go](tools.go): how a tool is described and run
-4. [main.go](main.go): the chat and the permission question
-5. [context.go](context.go): compaction and memory, explained in [How the context is managed](docs/context.md)
-6. [settings.go](settings.go) and [view.go](view.go): the settings files and the short view
+4. [context.go](context.go): what happens when the list is too long
+5. [subagent.go](subagent.go): the same loop again, with another list
+6. [memory.go](memory.go) and [session.go](session.go): what is saved
+7. [main.go](main.go), [chat.go](chat.go) and [screen.go](screen.go): the program around it
 
-Then add a tool of your own: one more entry in `defaultTools`.
+Then add a tool of your own: one more entry in `allTools`.
 
 ## What bigger agents add
 
-Claude Code, [opencode](https://github.com/anomalyco/opencode) and [pi](https://github.com/earendil-works/pi) have a loop like this one inside. Around it they add, for example, streaming, saved sessions, MCP tools and sub-agents. [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent) is another small one that is good to read.
+[opencode](https://github.com/anomalyco/opencode) and [pi](https://github.com/earendil-works/pi) have a loop like this one inside. [Claude Code compared](docs/claude-code.md) lists what is still missing here. [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent) is another small one that is good to read.
 
 ## License
 
