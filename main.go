@@ -1,0 +1,157 @@
+// Tinycode is a very small coding agent for the terminal.
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"runtime"
+	"strings"
+)
+
+const systemPrompt = `You are a coding agent working in the user's terminal.
+Look at the relevant files before you change them, make the smallest change that does the job, and check that it works.
+Keep replies short and in plain text.
+
+Working directory: %s
+System: %s`
+
+func main() {
+	model := flag.String("model", "deepseek/deepseek-v4.1-flash-1214", "any OpenRouter model that supports tools")
+	show := flag.Bool("show", false, "print every message in the conversation")
+	yolo := flag.Bool("yolo", false, "run every tool without asking")
+	flag.Usage = func() {
+		fmt.Fprintln(os.Stderr, "usage: tinycode [flags] [prompt]\n\nWith a prompt: do it and exit. Without: start a chat.")
+		flag.PrintDefaults()
+	}
+	flag.Parse()
+
+	key := os.Getenv("OPENROUTER_API_KEY")
+	if key == "" {
+		fmt.Fprintln(os.Stderr, "error: set OPENROUTER_API_KEY (https://openrouter.ai/keys)")
+		os.Exit(1)
+	}
+	os.Unsetenv("OPENROUTER_API_KEY") // so that commands the model runs cannot read it
+
+	system, err := buildSystemPrompt()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+	lines := readLines()
+	agent := &Agent{
+		model:   &Model{URL: openRouterURL, Key: key, Name: *model},
+		tools:   defaultTools(),
+		approve: approver(lines, *yolo),
+		print:   func(text string) { fmt.Println(printable(text)) },
+		show:    *show,
+	}
+	reset := func() {
+		agent.messages = []json.RawMessage{}
+		agent.add(Message{Role: "system", Content: system})
+	}
+	reset()
+
+	if flag.NArg() > 0 {
+		if err := runTurn(agent, strings.Join(flag.Args(), " ")); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	fmt.Printf("tinycode · %s · /clear starts again, /exit quits, Ctrl-C stops a turn\n", *model)
+	for {
+		fmt.Print("\n> ")
+		line, ok := <-lines
+		if !ok {
+			fmt.Println()
+			return
+		}
+		switch line = strings.TrimSpace(line); line {
+		case "":
+		case "/exit":
+			return
+		case "/clear":
+			reset()
+			fmt.Println("cleared")
+		default:
+			if err := runTurn(agent, line); errors.Is(err, context.Canceled) {
+				fmt.Println("\nstopped")
+			} else if err != nil {
+				fmt.Fprintln(os.Stderr, "error:", err)
+			}
+		}
+	}
+}
+
+// runTurn runs one prompt; Ctrl-C stops the turn, not the program.
+func runTurn(a *Agent, prompt string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	err := a.Run(ctx, prompt)
+	fmt.Printf("  [%d messages · %d tokens · $%.4f so far]\n", len(a.messages), a.model.Tokens, a.model.Cost)
+	if ctx.Err() != nil {
+		return context.Canceled
+	}
+	return err
+}
+
+// buildSystemPrompt adds the project's own AGENTS.md or CLAUDE.md, if there is one.
+func buildSystemPrompt() (string, error) {
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	prompt := fmt.Sprintf(systemPrompt, wd, runtime.GOOS)
+	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
+		if data, err := os.ReadFile(name); err == nil {
+			return prompt + "\n\nProject instructions from " + name + ":\n\n" + string(data), nil
+		}
+	}
+	return prompt, nil
+}
+
+// readLines is the only reader of stdin; the chat and the approvals share it.
+func readLines() <-chan string {
+	lines := make(chan string)
+	go func() {
+		defer close(lines)
+		scanner := bufio.NewScanner(os.Stdin)
+		scanner.Buffer(nil, 1<<20)
+		for scanner.Scan() {
+			lines <- scanner.Text()
+		}
+	}()
+	return lines
+}
+
+// approver asks the user before a tool runs. No answer means no.
+func approver(lines <-chan string, yolo bool) func(context.Context, string, string) bool {
+	allowed := map[string]bool{}
+	return func(ctx context.Context, tool, detail string) bool {
+		fmt.Printf("● %s %s\n", tool, detail)
+		if yolo || allowed[tool] {
+			return true
+		}
+		fmt.Printf("  allow? [y]es / [n]o / [a]lways allow %s: ", tool)
+		select {
+		case <-ctx.Done():
+			return false
+		case answer := <-lines:
+			switch strings.ToLower(strings.TrimSpace(answer)) {
+			case "a":
+				allowed[tool] = true
+				return true
+			case "y", "yes":
+				return true
+			}
+			return false
+		}
+	}
+}

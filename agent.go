@@ -1,0 +1,102 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+)
+
+// maxSteps stops a model that keeps calling tools and never finishes.
+const maxSteps = 50
+
+// Agent is the harness: a model, some tools, and the list of messages so far.
+type Agent struct {
+	model   *Model
+	tools   []Tool
+	approve func(ctx context.Context, tool, detail string) bool
+	print   func(text string)
+	show    bool // print every message, to see what the model sees
+
+	// messages is the only memory. The model remembers nothing between calls,
+	// so the whole list is sent every time.
+	messages []json.RawMessage
+}
+
+// Run is the agent loop. Everything else in this program supports it.
+func (a *Agent) Run(ctx context.Context, prompt string) error {
+	a.add(Message{Role: "user", Content: prompt})
+
+	for step := 0; step < maxSteps; step++ {
+		// 1. Send all messages and the tool list to the model.
+		reply, err := a.model.Call(ctx, a.messages, a.tools)
+		if err != nil {
+			return err
+		}
+		a.addRaw(reply.Raw)
+		if reply.Content != "" {
+			a.print(reply.Content)
+		}
+
+		// 2. No tool call means that the model has finished.
+		if len(reply.ToolCalls) == 0 {
+			if reply.FinishReason != "stop" {
+				return fmt.Errorf("the model stopped early: %s", reply.FinishReason)
+			}
+			return nil
+		}
+
+		// 3. Run each tool and add its result, then go round again.
+		//    An error is a result too: the model reads it and tries something else.
+		for _, call := range reply.ToolCalls {
+			output, err := a.runTool(ctx, call.Function.Name, call.Function.Arguments)
+			if err != nil {
+				output += "\nerror: " + err.Error()
+			}
+			a.add(Message{Role: "tool", ToolCallID: call.ID, Content: output})
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+	return fmt.Errorf("stopped after %d steps; type \"continue\" to go on", maxSteps)
+}
+
+// runTool finds the tool, asks the user if needed, and runs it.
+func (a *Agent) runTool(ctx context.Context, name, arguments string) (string, error) {
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	for _, tool := range a.tools {
+		if tool.Name != name {
+			continue
+		}
+		args, err := tool.parse(arguments)
+		if err != nil {
+			return "", err
+		}
+		detail := printable(tool.Describe(args))
+		if !tool.NeedsApproval(args) {
+			a.print("● " + name + " " + detail)
+		} else if !a.approve(ctx, name, detail) {
+			return "", fmt.Errorf("the user did not allow this")
+		}
+		output, err := tool.Run(ctx, args)
+		return truncate(output), err
+	}
+	return "", fmt.Errorf("there is no tool named %q", name)
+}
+
+func (a *Agent) add(m Message) {
+	raw, err := json.Marshal(m)
+	if err != nil {
+		panic(err) // Message holds only strings, so this cannot happen
+	}
+	a.addRaw(raw)
+}
+
+func (a *Agent) addRaw(raw json.RawMessage) {
+	a.messages = append(a.messages, raw)
+	if a.show {
+		a.print(fmt.Sprintf("  [message %d] %s", len(a.messages), raw))
+	}
+}
