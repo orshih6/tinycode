@@ -49,6 +49,7 @@ func projectFiles() []string {
 
 // attach adds the files that the prompt names with @ as a message before it.
 func (a *Agent) attach(ctx context.Context, prompt string) error {
+	a.images = nil // an earlier try may have failed halfway
 	var text strings.Builder
 	var names []string
 	seen := map[string]bool{}

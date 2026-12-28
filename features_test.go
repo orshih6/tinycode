@@ -567,3 +567,43 @@ func TestModelByAPartOfItsName(t *testing.T) {
 		t.Error("there is no bird")
 	}
 }
+
+func TestOtherModelGetsACleanList(t *testing.T) {
+	a, _ := newTestAgent(t, true, doneAnswer, doneAnswer)
+	put(t, "p.png", onePixel)
+	put(t, "bad.png", "this is text")
+	eyes := ModelInfo{ID: "eyes"}
+	eyes.Architecture.Input = []string{"image"}
+	a.model.known, a.model.Name = []ModelInfo{eyes, {ID: "blind"}}, "eyes"
+	dirty := func() bool {
+		all, _ := toJSON(a.messages)
+		return strings.Contains(string(all), "data:image") || strings.Contains(string(all), `"reasoning`)
+	}
+	if a.ask("see @p.png and @bad.png") == nil {
+		t.Fatal("bad.png is not an image")
+	}
+	if err := a.ask("hello"); err != nil || strings.Contains(string(a.messages[1]), "data:image") {
+		t.Error("the image of the failed request was sent", err)
+	}
+	a.addImage(t.Context(), "p.png")
+	a.addWithImages("look")
+	if err := a.ask("again"); err != nil || !dirty() {
+		t.Fatal("this test needs an image in the list", err)
+	}
+
+	a.model.Name = "blind"
+	if _, err := a.resume(1); err != nil || dirty() {
+		t.Error("the other model gets the image or the reasoning after /resume", err)
+	}
+	a.model.Name = "eyes"
+	if _, err := a.resume(1); err != nil || !dirty() {
+		t.Error("the same model must get everything back", err)
+	}
+	a.points = []Checkpoint{{messages: a.messages}}
+	if err := a.changeModel(t.Context(), "blind"); err != nil {
+		t.Fatal(err)
+	}
+	if a.messages = a.points[0].messages; dirty() {
+		t.Error("the other model gets the image or the reasoning after /rewind")
+	}
+}

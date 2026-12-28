@@ -16,6 +16,7 @@ type Session struct {
 	Title    string            `json:"title"`
 	Saved    time.Time         `json:"saved"`
 	Context  int               `json:"context"`
+	Model    string            `json:"model"`
 	Request  string            `json:"request"`
 	Todo     string            `json:"todo,omitempty"`
 	Messages []json.RawMessage `json:"messages"`
@@ -50,7 +51,7 @@ func (a *Agent) save() error {
 		a.session = filepath.Join(dir, time.Now().Format("20060102-150405.000000")+".json")
 	}
 	data, err := toJSON(Session{
-		Dir: wd, Title: a.title, Saved: time.Now(), Context: a.model.Context,
+		Dir: wd, Title: a.title, Saved: time.Now(), Context: a.model.Context, Model: a.model.Name,
 		Request: a.request, Todo: a.todo, Messages: a.messages,
 	})
 	if err != nil {
@@ -104,6 +105,10 @@ func (a *Agent) resume(number int) (Session, error) {
 	s := found[number-1]
 	a.messages, a.request, a.todo, a.session, a.title = s.Messages, s.Request, s.Todo, s.file, s.Title
 	a.runs, a.changes, a.points = nil, nil, nil
+	if s.Model != a.model.Name { // see changeModel; maybe this model cannot see
+		a.messages = withoutImages(withoutReasoning(a.messages))
+	}
+	a.images = nil
 	a.model.Context, a.model.Cached = s.Context, 0
 	return s, nil
 }

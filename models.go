@@ -108,9 +108,15 @@ func (a *Agent) changeModel(ctx context.Context, name string) error {
 	}
 	if name != a.model.Name {
 		// A model's saved reasoning is only for itself, and not every model can see.
-		a.messages = withoutReasoning(a.messages)
-		if !info.sees() {
-			a.messages = withoutImages(a.messages)
+		clean := func(messages []json.RawMessage) []json.RawMessage {
+			if !info.sees() {
+				messages = withoutImages(messages)
+			}
+			return withoutReasoning(messages)
+		}
+		a.messages = clean(a.messages)
+		for i := range a.points { // /rewind brings these lists back
+			a.points[i].messages = clean(a.points[i].messages)
 		}
 		a.model.Name = name
 	}
