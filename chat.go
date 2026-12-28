@@ -1,30 +1,54 @@
 package main
 
 import (
-	"bufio"
 	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 )
 
-const help = `/show         show or hide the text of every API call
-/expand [n]   show a tool call in full
-/undo         take back the last file change
-/rewind [n]   go back to before one of your requests, files too; without n, list them
-/NAME [text]  use the skill NAME
-/todo         show the plan
-/compact      replace the conversation with a summary
-/clear        start a new chat
-/sessions     list the saved chats of this folder
-/resume [n]   go on with a saved chat; 1 is the newest
-/exit         quit
-Ctrl-C        stop the current turn`
+// Command is something you can type after "/".
+type Command struct{ Name, Args, About string }
+
+var commands = []Command{
+	{"/help", "", "list the commands"},
+	{"/show", "", "show or hide the text of every API call"},
+	{"/expand", "[n]", "show a tool call in full"},
+	{"/undo", "", "take back the last file change"},
+	{"/rewind", "[n]", "go back to before one of your requests, or list them"},
+	{"/todo", "", "show the plan"},
+	{"/compact", "", "replace the conversation with a summary"},
+	{"/clear", "", "start a new chat"},
+	{"/sessions", "", "list the saved chats of this folder"},
+	{"/resume", "[n]", "go on with a saved chat; 1 is the newest"},
+	{"/exit", "", "quit"},
+}
+
+// commands returns the commands and your skills, which work like commands.
+func (a *Agent) commands() []Command {
+	all := slices.Clone(commands)
+	for _, s := range a.skills {
+		if !slices.ContainsFunc(all, func(c Command) bool { return c.Name == "/"+s.Name }) {
+			all = append(all, Command{"/" + s.Name, "[text]", s.Description})
+		}
+	}
+	return all
+}
+
+func (a *Agent) help() string {
+	all := append(a.commands(), Command{"Ctrl-C", "", "clear the line, stop the current turn, or quit"})
+	text := "Commands:"
+	for _, c := range all {
+		text += fmt.Sprintf("\n%-*s  %s", nameWidth(all), c.Name+" "+c.Args, oneLine(c.About, 55))
+	}
+	return text
+}
 
 // Without this note the model goes on with the stopped work in the next turn.
 const stoppedNote = "[I stopped you here. Do not go on with this unless I ask.]"
@@ -32,7 +56,7 @@ const stoppedNote = "[I stopped you here. Do not go on with this unless I ask.]"
 // Chat reads what the user types and gives it to the agent.
 type Chat struct {
 	agent *Agent
-	lines <-chan string
+	input *Input
 }
 
 func (c *Chat) loop() {
@@ -60,7 +84,7 @@ func (c *Chat) run(command, argument, line string) error {
 	case "":
 		return nil
 	case "/help":
-		a.screen.Print(help)
+		a.screen.Print(a.help())
 		return nil
 	case "/show":
 		if a.model.Show == nil {
@@ -214,42 +238,24 @@ func (a *Agent) resumeNumber(number string) error {
 	return nil
 }
 
-// readPrompt waits for a line. What the user types has its own color.
+// readPrompt waits for a line. What the user types has its own color. Ctrl-C
+// clears the line, and quits if it is empty.
 func (c *Chat) readPrompt() (string, bool) {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	color, normal := "", ""
-	if c.agent.screen.color {
-		color, normal = you, reset
-	}
-	fmt.Fprint(c.agent.screen.w, "\n"+color+"> ")
-	defer fmt.Fprint(c.agent.screen.w, normal)
-	select {
-	case <-ctx.Done():
-		fmt.Fprintln(c.agent.screen.w)
-		return "", false
-	case line, ok := <-c.lines:
-		return line, ok
-	}
-}
-
-// readLines is the only reader of stdin; the chat and the approvals share it.
-func readLines() <-chan string {
-	lines := make(chan string)
-	go func() {
-		defer close(lines)
-		scanner := bufio.NewScanner(os.Stdin)
-		scanner.Buffer(nil, 1<<20)
-		for scanner.Scan() {
-			lines <- scanner.Text()
+	fmt.Fprintln(c.agent.screen.w)
+	for {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		line, ok := c.input.Line(ctx, Prompt{Text: "> ", Color: you, TypeColor: you, Commands: c.agent.commands()})
+		stopped := ctx.Err() != nil
+		stop()
+		if ok || !stopped || line == "" {
+			return line, ok
 		}
-	}()
-	return lines
+	}
 }
 
 // Approver asks the user before a tool runs. No answer means no.
 type Approver struct {
-	lines   <-chan string
+	input   *Input
 	yolo    bool
 	mu      sync.Mutex      // sub-agents can ask at the same time
 	trusted map[string]bool // tools with the answer "always"
@@ -264,9 +270,11 @@ func (p *Approver) trusts(tool string) bool {
 // trustProject asks about a project's settings. Even -yolo does not answer this one.
 func (p *Approver) trustProject(s *Screen, question string) bool {
 	s.Print(question)
-	fmt.Fprint(s.w, s.style(yellow, "  trust it? [y]es / [n]o: "))
-	answer := strings.ToLower(strings.TrimSpace(<-p.lines))
-	return answer == "y" || answer == "yes"
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	answer, _ := p.input.Line(ctx, Prompt{Text: "  trust it? [y]es / [n]o: ", Color: yellow, Fresh: true})
+	answer = strings.ToLower(strings.TrimSpace(answer))
+	return ctx.Err() == nil && (answer == "y" || answer == "yes")
 }
 
 // ask is called by Screen.Tool, which holds the lock of the screen until we return.
@@ -274,24 +282,22 @@ func (p *Approver) ask(ctx context.Context, s *Screen, tool string) bool {
 	if p.trusts(tool) {
 		return true // another sub-agent got the answer "always" while this one waited
 	}
-	fmt.Fprint(s.w, s.style(dim, s.indent)+s.style(yellow, fmt.Sprintf("  allow? [y]es / [n]o / [a]lways allow %s: ", tool)))
-	select {
-	case <-ctx.Done():
-		fmt.Fprintln(s.w)
-		return false
-	case answer := <-p.lines:
-		switch strings.ToLower(strings.TrimSpace(answer)) {
-		case "a", "always":
-			p.mu.Lock()
-			defer p.mu.Unlock()
-			if p.trusted == nil {
-				p.trusted = map[string]bool{}
-			}
-			p.trusted[tool] = true
-			return true
-		case "y", "yes":
-			return true
-		}
+	question := fmt.Sprintf("%s  allow? [y]es / [n]o / [a]lways allow %s: ", s.indent, tool)
+	answer, ok := p.input.Line(ctx, Prompt{Text: question, Color: yellow, Fresh: true})
+	if !ok {
 		return false
 	}
+	switch strings.ToLower(strings.TrimSpace(answer)) {
+	case "a", "always":
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.trusted == nil {
+			p.trusted = map[string]bool{}
+		}
+		p.trusted[tool] = true
+		return true
+	case "y", "yes":
+		return true
+	}
+	return false
 }

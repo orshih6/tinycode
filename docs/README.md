@@ -14,7 +14,8 @@ Each page has the same four parts: the **idea**, the **big picture**, the **raw 
 | 8. [Skills](skills.md) | How can it know 50 procedures without reading them all? |
 | 9. [MCP](mcp.md) | How does it get tools from other programs? |
 | 10. [Sandbox and trust](sandbox.md) | What can go wrong, and what stops it? |
-| 11. [Claude Code compared](claude-code.md) | How does the real one do it, and what is missing here? |
+| 11. [Typing](typing.md) | How can a list appear before I press Enter? |
+| 12. [Claude Code compared](claude-code.md) | How does the real one do it, and what is missing here? |
 
 ## The big picture
 

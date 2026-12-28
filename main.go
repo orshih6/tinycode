@@ -36,8 +36,8 @@ func main() {
 }
 
 func start(screen *Screen, model string, show, yolo, goOn bool, prompt string) error {
-	lines := readLines()
-	approver := &Approver{lines: lines, yolo: yolo}
+	input := newInput(screen)
+	approver := &Approver{input: input, yolo: yolo}
 	settings, key, err := setup(model, func(question string) bool { return approver.trustProject(screen, question) })
 	if err != nil {
 		return err
@@ -80,11 +80,19 @@ func start(screen *Screen, model string, show, yolo, goOn bool, prompt string) e
 		return agent.ask(prompt)
 	}
 	screen.Print(fmt.Sprintf("tinycode · %s · /help lists the commands", settings.Model))
-	if n := len(agent.skills) + len(agent.helpers) + len(mcpTools); n > 0 {
-		screen.Note(fmt.Sprintf("[%s, %s, %s]", plural(len(agent.skills), "skill"),
-			plural(len(agent.helpers), "special helper"), plural(len(mcpTools), "MCP tool")))
+	var extras []string
+	for _, e := range []struct {
+		n    int
+		word string
+	}{{len(agent.skills), "skill"}, {len(agent.helpers), "special helper"}, {len(mcpTools), "MCP tool"}} {
+		if e.n > 0 {
+			extras = append(extras, plural(e.n, e.word))
+		}
 	}
-	(&Chat{agent: agent, lines: lines}).loop()
+	if len(extras) > 0 {
+		screen.Note("[" + strings.Join(extras, ", ") + "]")
+	}
+	(&Chat{agent: agent, input: input}).loop()
 	return nil
 }
 
@@ -142,6 +150,5 @@ func buildSystemPrompt() (string, error) {
 
 // isTerminal reports whether to use colors. NO_COLOR turns them off everywhere.
 func isTerminal(f *os.File) bool {
-	info, err := f.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0 && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
+	return isCharDevice(f) && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
 }

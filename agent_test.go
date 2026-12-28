@@ -42,11 +42,12 @@ func newTestAgent(t *testing.T, allow bool, answers ...string) (a *Agent, sent *
 	t.Cleanup(server.Close)
 	noInput := make(chan string)
 	close(noInput)
+	screen := newScreen(&strings.Builder{}, false)
 	a = &Agent{
 		model:    &Model{URL: server.URL, Meter: &Meter{}},
 		settings: Settings{MaxSteps: 5, ClearAt: 1000, CompactAt: 1000},
-		approver: &Approver{lines: noInput, yolo: allow},
-		screen:   newScreen(&strings.Builder{}, false),
+		approver: &Approver{input: &Input{screen: screen, lines: noInput}, yolo: allow},
+		screen:   screen,
 	}
 	a.tools = allTools(a)
 	a.system = func() (string, error) { return "THE SYSTEM PROMPT", nil }

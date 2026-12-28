@@ -63,7 +63,7 @@ sequenceDiagram
 | **Skills** | Instructions that are loaded only when needed | [skills.go](skills.go) | [Skills](docs/skills.md) |
 | **MCP** | Tools from other programs | [mcp.go](mcp.go) | [MCP](docs/mcp.md) |
 | **Sandbox, trust** | Limits for the agent, and for projects you download | [sandbox.go](sandbox.go), [trust.go](trust.go) | [Sandbox](docs/sandbox.md) |
-| **Chat** | Commands, and the question before a tool runs | [chat.go](chat.go), [screen.go](screen.go) | |
+| **Chat** | Commands, and the question before a tool runs | [chat.go](chat.go), [screen.go](screen.go), [input.go](input.go) | [Typing](docs/typing.md) |
 | **Settings** | Your choices, read once at the start | [settings.go](settings.go) | below |
 
 Three ideas that are easy to miss:
@@ -99,6 +99,16 @@ Each kind of text has its own color, and long results are shortened:
 
 This changes only your screen; the model always gets the full result. When tinycode asks for permission, it shows the whole command or change.
 
+Type `/` to see the commands. The list gets shorter while you type:
+
+```
+> /re
+  ❯ /rewind [n]  go back to before one of your requests, or list them
+    /resume [n]  go on with a saved chat; 1 is the newest
+```
+
+**↑ ↓** choose, **Enter** runs it, **Tab** only fills it in, **Esc** closes the list. Without the list, **↑ ↓** bring back what you typed before.
+
 | Command | |
 |---|---|
 | `/show` | Show or hide the text of every API call |
@@ -110,7 +120,7 @@ This changes only your screen; the model always gets the full result. When tinyc
 | `/compact` | Replace the conversation with a summary |
 | `/clear` | Start a new chat |
 | `/sessions`, `/resume [n]` | List the saved chats, go on with one |
-| `/exit` | Quit. Ctrl-C stops only the current turn |
+| `/exit` | Quit. Ctrl-C clears the line or stops the current turn; on an empty line it quits too |
 
 ## Settings
 
@@ -169,7 +179,7 @@ For instructions in plain words, put an `AGENTS.md` or `CLAUDE.md` in the projec
 5. [subagent.go](subagent.go): the same loop again, with another list
 6. [memory.go](memory.go) and [session.go](session.go): what is saved
 7. [hooks.go](hooks.go), [skills.go](skills.go), [mcp.go](mcp.go), [sandbox.go](sandbox.go): one feature in each file
-8. [main.go](main.go), [chat.go](chat.go) and [screen.go](screen.go): the program around it
+8. [main.go](main.go), [chat.go](chat.go), [screen.go](screen.go) and [input.go](input.go): the program around it
 
 Then add a tool of your own: one more entry in `allTools`.
 
