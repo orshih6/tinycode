@@ -40,6 +40,10 @@ func (a *Agent) Run(ctx context.Context, prompt string) error {
 
 	// THE LOOP. MaxSteps stops a model that never finishes.
 	for step := 0; step < a.settings.MaxSteps; step++ {
+		if a.settings.MaxCost > 0 && a.model.Cost >= a.settings.MaxCost {
+			return fmt.Errorf("stopped: this chat has cost $%.4f and maxCost is $%.2f", a.model.Cost, a.settings.MaxCost)
+		}
+
 		// 0. Make the list shorter if it has become too long.
 		if err := a.shrink(ctx); err != nil {
 			return err

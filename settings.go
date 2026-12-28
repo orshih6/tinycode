@@ -18,11 +18,12 @@ import (
 //	~/.tinycode/settings.json   yours, for every project
 //	.tinycode/settings.json     the project's; it wins over yours
 type Settings struct {
-	Model        string `json:"model"`        // any OpenRouter model that supports tools
-	MaxSteps     int    `json:"maxSteps"`     // how many times the loop may go round
-	ClearAt      int    `json:"clearAt"`      // remove old tool results when the context has more tokens than this
-	CompactAt    int    `json:"compactAt"`    // make a summary when the context has more tokens than this
-	APIKeyHelper string `json:"apiKeyHelper"` // a command that prints the key; your file only
+	Model        string  `json:"model"`        // any OpenRouter model that supports tools
+	MaxSteps     int     `json:"maxSteps"`     // how many times the loop may go round
+	MaxCost      float64 `json:"maxCost"`      // stop when this chat has cost so many dollars; 0 means no limit
+	ClearAt      int     `json:"clearAt"`      // remove old tool results when the context has more tokens than this
+	CompactAt    int     `json:"compactAt"`    // make a summary when the context has more tokens than this
+	APIKeyHelper string  `json:"apiKeyHelper"` // a command that prints the key; your file only
 
 	// A rule is a tool name, "edit", or one exact command, "bash(go test ./...)".
 	Permissions struct {
@@ -63,6 +64,9 @@ func (s *Settings) apply(top Settings) {
 	}
 	if top.MaxSteps > 0 {
 		s.MaxSteps = top.MaxSteps
+	}
+	if top.MaxCost > 0 {
+		s.MaxCost = top.MaxCost
 	}
 	if top.ClearAt > 0 {
 		s.ClearAt = top.ClearAt

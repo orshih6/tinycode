@@ -194,3 +194,16 @@ func TestStoppedWorkIsMarked(t *testing.T) {
 		t.Errorf("the note is missing or in the wrong place:\n%s", last)
 	}
 }
+
+func TestMaxCostStopsTheLoop(t *testing.T) {
+	a, sent := newTestAgent(t, true, doneAnswer, doneAnswer) // each answer costs $0.5
+	a.settings.MaxCost = 0.6
+	for range 2 {
+		if err := a.Run(t.Context(), "go"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.Run(t.Context(), "go"); err == nil || len(*sent) != 2 {
+		t.Errorf("err = %v after %d calls", err, len(*sent))
+	}
+}
