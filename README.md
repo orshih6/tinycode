@@ -76,7 +76,19 @@ tinycode -show "count the go files"  # print every message: the best way to lear
 tinycode -model z-ai/glm-5.4         # another model
 ```
 
-In the chat, `/clear` starts again, `/exit` quits and Ctrl-C stops the current turn.
+Tool calls are shown short, and the full text is one command away:
+
+```
+● bash ls
+  ⎿ LICENSE
+    README.md
+    agent.go
+    … +9 lines · call 1
+
+> /expand 1
+```
+
+This changes only your screen; the model always gets the full result. In the chat, `/expand` alone opens the last call, `/clear` starts again, `/exit` quits and Ctrl-C stops the current turn.
 
 ## Settings
 
@@ -119,7 +131,7 @@ For instructions in plain words, put an `AGENTS.md` or `CLAUDE.md` in the projec
 2. [model.go](model.go): what is sent and what comes back
 3. [tools.go](tools.go): how a tool is described and run
 4. [main.go](main.go): the chat and the permission question
-5. [settings.go](settings.go): the settings files
+5. [settings.go](settings.go) and [view.go](view.go): the settings files and the short view
 
 Then add a tool of your own: one more entry in `defaultTools`.
 

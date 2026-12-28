@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strconv"
 	"strings"
 )
 
@@ -54,6 +55,7 @@ func main() {
 	}
 	reset := func() {
 		agent.messages = []json.RawMessage{}
+		agent.runs = nil
 		agent.add(Message{Role: "system", Content: system})
 	}
 	reset()
@@ -66,7 +68,7 @@ func main() {
 		return
 	}
 
-	fmt.Printf("tinycode · %s · /clear starts again, /exit quits, Ctrl-C stops a turn\n", settings.Model)
+	fmt.Printf("tinycode · %s · /expand shows a tool call in full, /clear starts again, /exit quits, Ctrl-C stops a turn\n", settings.Model)
 	for {
 		fmt.Print("\n> ")
 		line, ok := <-lines
@@ -74,7 +76,12 @@ func main() {
 			fmt.Println()
 			return
 		}
-		switch line = strings.TrimSpace(line); line {
+		line = strings.TrimSpace(line)
+		if number, ok := strings.CutPrefix(line, "/expand"); ok {
+			expand(agent, strings.TrimSpace(number))
+			continue
+		}
+		switch line {
 		case "":
 		case "/exit":
 			return
@@ -89,6 +96,19 @@ func main() {
 			}
 		}
 	}
+}
+
+// expand prints one tool call in full: the given number, or else the last one.
+func expand(a *Agent, number string) {
+	n := len(a.runs)
+	if number != "" {
+		n, _ = strconv.Atoi(number)
+	}
+	if n < 1 || n > len(a.runs) {
+		fmt.Printf("no such call; there are %d so far\n", len(a.runs))
+		return
+	}
+	a.print(a.runs[n-1].full(n))
 }
 
 // setup loads the settings and finds the key. The -model flag wins over the files.
@@ -157,10 +177,12 @@ func readLines() <-chan string {
 func approver(lines <-chan string, yolo bool) func(context.Context, string, string) bool {
 	allowed := map[string]bool{}
 	return func(ctx context.Context, tool, detail string) bool {
-		fmt.Printf("● %s %s\n", tool, detail)
 		if yolo || allowed[tool] {
+			fmt.Printf("● %s %s\n", tool, collapse(detail, ""))
 			return true
 		}
+		// Show all of it: nobody should approve something they cannot see.
+		fmt.Printf("● %s %s\n", tool, detail)
 		fmt.Printf("  allow? [y]es / [n]o / [a]lways allow %s: ", tool)
 		select {
 		case <-ctx.Done():

@@ -18,6 +18,8 @@ type Agent struct {
 	// messages is the only memory. The model remembers nothing between calls,
 	// so the whole list is sent every time.
 	messages []json.RawMessage
+
+	runs []ToolRun // finished tool calls, for /expand
 }
 
 // Run is the agent loop. Everything else in this program supports it.
@@ -47,11 +49,16 @@ func (a *Agent) Run(ctx context.Context, prompt string) error {
 		// 3. Run each tool and add its result, then go round again.
 		//    An error is a result too: the model reads it and tries something else.
 		for _, call := range reply.ToolCalls {
-			output, err := a.runTool(ctx, call.Function.Name, call.Function.Arguments)
+			run := ToolRun{Name: call.Function.Name, Detail: call.Function.Arguments}
+			output, err := a.runTool(ctx, &run, call.Function.Arguments)
 			if err != nil {
 				output += "\nerror: " + err.Error()
 			}
 			a.add(Message{Role: "tool", ToolCallID: call.ID, Content: output})
+
+			run.Output = output
+			a.runs = append(a.runs, run)
+			a.print(run.result(len(a.runs)))
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -61,7 +68,8 @@ func (a *Agent) Run(ctx context.Context, prompt string) error {
 }
 
 // runTool finds the tool, asks the user if needed, and runs it.
-func (a *Agent) runTool(ctx context.Context, name, arguments string) (string, error) {
+func (a *Agent) runTool(ctx context.Context, run *ToolRun, arguments string) (string, error) {
+	name := run.Name
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
@@ -74,11 +82,12 @@ func (a *Agent) runTool(ctx context.Context, name, arguments string) (string, er
 			return "", err
 		}
 		detail := printable(tool.Describe(args))
+		run.Detail = detail
 		if a.settings.denies(name, detail) {
 			return "", fmt.Errorf("settings.json does not allow this")
 		}
 		if !tool.NeedsApproval(args) || a.settings.allows(name, detail) {
-			a.print("● " + name + " " + detail)
+			a.print("● " + name + " " + collapse(detail, ""))
 		} else if !a.approve(ctx, name, detail) {
 			return "", fmt.Errorf("the user did not allow this")
 		}
