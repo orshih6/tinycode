@@ -22,7 +22,7 @@ Working directory: %s
 System: %s`
 
 func main() {
-	model := flag.String("model", "deepseek/deepseek-v4.1-flash-1214", "any OpenRouter model that supports tools")
+	model := flag.String("model", "", "OpenRouter model to use, instead of the one in settings.json")
 	show := flag.Bool("show", false, "print every message in the conversation")
 	yolo := flag.Bool("yolo", false, "run every tool without asking")
 	flag.Usage = func() {
@@ -31,9 +31,9 @@ func main() {
 	}
 	flag.Parse()
 
-	key := os.Getenv("OPENROUTER_API_KEY")
-	if key == "" {
-		fmt.Fprintln(os.Stderr, "error: set OPENROUTER_API_KEY (https://openrouter.ai/keys)")
+	settings, key, err := setup(*model)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
 	os.Unsetenv("OPENROUTER_API_KEY") // so that commands the model runs cannot read it
@@ -45,11 +45,12 @@ func main() {
 	}
 	lines := readLines()
 	agent := &Agent{
-		model:   &Model{URL: openRouterURL, Key: key, Name: *model},
-		tools:   defaultTools(),
-		approve: approver(lines, *yolo),
-		print:   func(text string) { fmt.Println(printable(text)) },
-		show:    *show,
+		model:    &Model{URL: openRouterURL, Key: key, Name: settings.Model},
+		settings: settings,
+		tools:    defaultTools(),
+		approve:  approver(lines, *yolo),
+		print:    func(text string) { fmt.Println(printable(text)) },
+		show:     *show,
 	}
 	reset := func() {
 		agent.messages = []json.RawMessage{}
@@ -65,7 +66,7 @@ func main() {
 		return
 	}
 
-	fmt.Printf("tinycode · %s · /clear starts again, /exit quits, Ctrl-C stops a turn\n", *model)
+	fmt.Printf("tinycode · %s · /clear starts again, /exit quits, Ctrl-C stops a turn\n", settings.Model)
 	for {
 		fmt.Print("\n> ")
 		line, ok := <-lines
@@ -88,6 +89,27 @@ func main() {
 			}
 		}
 	}
+}
+
+// setup loads the settings and finds the key. The -model flag wins over the files.
+func setup(model string) (Settings, string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return Settings{}, "", err
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return Settings{}, "", err
+	}
+	settings, err := loadSettings(home, wd)
+	if err != nil {
+		return Settings{}, "", err
+	}
+	if model != "" {
+		settings.Model = model
+	}
+	key, err := settings.apiKey()
+	return settings, key, err
 }
 
 // runTurn runs one prompt; Ctrl-C stops the turn, not the program.

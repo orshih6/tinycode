@@ -6,16 +6,14 @@ import (
 	"fmt"
 )
 
-// maxSteps stops a model that keeps calling tools and never finishes.
-const maxSteps = 50
-
 // Agent is the harness: a model, some tools, and the list of messages so far.
 type Agent struct {
-	model   *Model
-	tools   []Tool
-	approve func(ctx context.Context, tool, detail string) bool
-	print   func(text string)
-	show    bool // print every message, to see what the model sees
+	model    *Model
+	settings Settings
+	tools    []Tool
+	approve  func(ctx context.Context, tool, detail string) bool
+	print    func(text string)
+	show     bool // print every message, to see what the model sees
 
 	// messages is the only memory. The model remembers nothing between calls,
 	// so the whole list is sent every time.
@@ -26,7 +24,8 @@ type Agent struct {
 func (a *Agent) Run(ctx context.Context, prompt string) error {
 	a.add(Message{Role: "user", Content: prompt})
 
-	for step := 0; step < maxSteps; step++ {
+	// THE LOOP. maxSteps stops a model that never finishes.
+	for step := 0; step < a.settings.MaxSteps; step++ {
 		// 1. Send all messages and the tool list to the model.
 		reply, err := a.model.Call(ctx, a.messages, a.tools)
 		if err != nil {
@@ -58,7 +57,7 @@ func (a *Agent) Run(ctx context.Context, prompt string) error {
 			return ctx.Err()
 		}
 	}
-	return fmt.Errorf("stopped after %d steps; type \"continue\" to go on", maxSteps)
+	return fmt.Errorf("stopped after %d steps; type \"continue\" to go on", a.settings.MaxSteps)
 }
 
 // runTool finds the tool, asks the user if needed, and runs it.
@@ -75,7 +74,10 @@ func (a *Agent) runTool(ctx context.Context, name, arguments string) (string, er
 			return "", err
 		}
 		detail := printable(tool.Describe(args))
-		if !tool.NeedsApproval(args) {
+		if a.settings.denies(name, detail) {
+			return "", fmt.Errorf("settings.json does not allow this")
+		}
+		if !tool.NeedsApproval(args) || a.settings.allows(name, detail) {
 			a.print("● " + name + " " + detail)
 		} else if !a.approve(ctx, name, detail) {
 			return "", fmt.Errorf("the user did not allow this")

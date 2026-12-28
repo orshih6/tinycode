@@ -32,10 +32,11 @@ func newTestAgent(t *testing.T, allow bool, answers ...string) (a *Agent, sent *
 	}))
 	t.Cleanup(server.Close)
 	return &Agent{
-		model:   &Model{URL: server.URL},
-		tools:   defaultTools(),
-		approve: func(context.Context, string, string) bool { return allow },
-		print:   func(string) {},
+		model:    &Model{URL: server.URL},
+		settings: Settings{MaxSteps: 5},
+		tools:    defaultTools(),
+		approve:  func(context.Context, string, string) bool { return allow },
+		print:    func(string) {},
 	}, sent
 }
 

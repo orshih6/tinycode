@@ -47,7 +47,7 @@ sequenceDiagram
     H->>U: Fixed.
 ```
 
-## The five parts
+## The parts
 
 | Part | What it does | Where |
 |---|---|---|
@@ -56,6 +56,7 @@ sequenceDiagram
 | **Tools** | `bash`, `read`, `write`, `edit`. The model sees only a name, a description and the arguments | [tools.go](tools.go) |
 | **Model** | One HTTP request to OpenRouter | [model.go](model.go) |
 | **Permission** | Asks you before anything that can change your computer | `approver` in [main.go](main.go) |
+| **Settings** | Your choices, read once at the start | [settings.go](settings.go) |
 
 Three ideas that are easy to miss:
 
@@ -77,6 +78,39 @@ tinycode -model z-ai/glm-5.4         # another model
 
 In the chat, `/clear` starts again, `/exit` quits and Ctrl-C stops the current turn.
 
+## Settings
+
+Like Claude Code, tinycode reads up to two `settings.json` files. Every line is optional.
+
+```mermaid
+flowchart LR
+    A["Defaults"] --> B["~/.tinycode/settings.json<br/>(you, every project)"]
+    B --> C[".tinycode/settings.json<br/>(this project)"]
+    C --> D["-model flag"]
+    D --> E["Used by the loop"]
+```
+
+Each step wins over the one before it. `allow` and `deny` lists are added together.
+
+```json
+{
+  "model": "deepseek/deepseek-v4.1-flash-1214",
+  "maxSteps": 50,
+  "apiKeyHelper": "security find-generic-password -s openrouter -w",
+  "permissions": {
+    "allow": ["bash(go test ./...)", "bash(git status)"],
+    "deny": ["write"]
+  }
+}
+```
+
+- **`apiKeyHelper`** is a command that prints your key, so the key is not in this file. `OPENROUTER_API_KEY` wins if it is set.
+- **`allow`** runs without asking, **`deny`** never runs, and everything else asks you. `deny` wins, even over `-yolo`.
+- A rule is a tool name (`edit`) or one exact command (`bash(go test ./...)`). Denying one command is not real protection, because the model can write it another way; deny `bash` itself for that.
+- `allow` and `apiKeyHelper` work only in your own file. If not, a project you download could run commands on your computer.
+
+For instructions in plain words, put an `AGENTS.md` or `CLAUDE.md` in the project. It is added to the system prompt.
+
 **Safety:** a command you allow runs with your full user rights; there is no sandbox. `-yolo` stops asking, so use it only in a folder or container you can lose. Files the agent reads are sent to OpenRouter and the model's provider.
 
 ## Read the code in this order
@@ -85,6 +119,7 @@ In the chat, `/clear` starts again, `/exit` quits and Ctrl-C stops the current t
 2. [model.go](model.go): what is sent and what comes back
 3. [tools.go](tools.go): how a tool is described and run
 4. [main.go](main.go): the chat and the permission question
+5. [settings.go](settings.go): the settings files
 
 Then add a tool of your own: one more entry in `defaultTools`.
 
