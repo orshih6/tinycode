@@ -7,93 +7,233 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
-	"unicode"
 )
 
 const (
 	bashTimeout = 2 * time.Minute
 	maxOutput   = 30_000 // bytes of tool output the model gets to see
+	readLimit   = 500    // lines that read returns if the model does not say how many
 )
 
-// Args holds the arguments of a tool call. All arguments are strings.
+// Args holds the arguments of a tool call, all as text.
 type Args map[string]string
 
-// Param is one argument of a tool. All of them are required.
-type Param struct{ Name, Description string }
+// Param is one argument of a tool.
+type Param struct {
+	Name, Description string
+	Optional, Number  bool
+}
 
-// Tool is something the model can ask the harness to do.
+// Tool is something the model can ask the harness to do. The model sees only the
+// name, the description and the parameters.
 type Tool struct {
 	Name          string
 	Description   string
 	Params        []Param
 	NeedsApproval func(Args) bool
-	Describe      func(Args) string // what the user sees
 	Run           func(context.Context, Args) (string, error)
+
+	// For the screen only:
+	Title   func(Args) string                  // one short line
+	Detail  func(Args) string                  // everything the user should see before saying yes; Title if nil
+	Summary func(args Args, out string) string // shown in place of the output, if set
+}
+
+func (t Tool) detail(args Args) string {
+	if t.Detail != nil {
+		return printable(t.Detail(args))
+	}
+	return printable(t.Title(args))
 }
 
 func always(Args) bool { return true }
+func never(Args) bool  { return false }
 
-// defaultTools is the full tool list. To add a tool, add an entry here.
-func defaultTools() []Tool {
+func outside(args Args) bool { return !insideWorkdir(args["path"]) }
+
+func findTool(tools []Tool, name string) (Tool, bool) {
+	for _, t := range tools {
+		if t.Name == name {
+			return t, true
+		}
+	}
+	return Tool{}, false
+}
+
+// readTools cannot change anything, so they do not ask. Sub-agents get only these.
+func readTools() []Tool {
 	return []Tool{
 		{
-			Name:          "bash",
-			Description:   "Run a shell command in the working directory and return stdout and stderr together. Each call is a new shell, so cd and variables do not carry over. Stops after 2 minutes. Use it to list and search files, run tests and use git.",
-			Params:        []Param{{"command", "The command to run"}},
-			NeedsApproval: always,
-			Describe:      func(args Args) string { return args["command"] },
-			Run:           func(ctx context.Context, args Args) (string, error) { return runBash(ctx, args["command"]) },
-		},
-		{
-			Name:          "read",
-			Description:   "Read a whole text file. For a very long file, use bash with sed to read a part of it.",
-			Params:        []Param{{"path", "Path of the file"}},
-			NeedsApproval: func(args Args) bool { return !insideWorkdir(args["path"]) },
-			Describe:      func(args Args) string { return args["path"] },
-			Run: func(_ context.Context, args Args) (string, error) {
-				data, err := os.ReadFile(args["path"])
-				return string(data), err
+			Name:        "read",
+			Description: "Read a text file. Returns the first 500 lines; for a longer file, use start and lines to read only the part you need.",
+			Params: []Param{
+				{Name: "path", Description: "Path of the file"},
+				{Name: "start", Description: "First line to read, counted from 1", Optional: true, Number: true},
+				{Name: "lines", Description: "How many lines to read", Optional: true, Number: true},
 			},
-		},
-		{
-			Name:          "write",
-			Description:   "Create a file, or replace the whole content of an existing one. Use edit for a small change.",
-			Params:        []Param{{"path", "Path of the file"}, {"content", "The full new content"}},
-			NeedsApproval: always,
-			Describe:      func(args Args) string { return args["path"] + "\n" + args["content"] },
+			NeedsApproval: outside,
 			Run: func(_ context.Context, args Args) (string, error) {
-				if err := os.MkdirAll(filepath.Dir(args["path"]), 0o755); err != nil {
-					return "", err
+				return readFile(args["path"], args["start"], args["lines"])
+			},
+			Title: func(args Args) string {
+				title := shortPath(args["path"])
+				if args["start"] != "" {
+					title += " from line " + args["start"]
 				}
-				return "ok", os.WriteFile(args["path"], []byte(args["content"]), 0o644)
+				return title
 			},
+			Summary: func(_ Args, out string) string { return "Read " + plural(countLines(out), "line") },
 		},
 		{
+			Name:        "search",
+			Description: "Find text in files. Returns path:line: text for each match, at most 100. Prefer this to grep in bash. Skips .git, node_modules, binary files and very large files.",
+			Params: []Param{
+				{Name: "pattern", Description: "A regular expression (Go syntax); (?i) at the start ignores case"},
+				{Name: "path", Description: "File or folder to search; the working directory if left out", Optional: true},
+			},
+			NeedsApproval: func(args Args) bool { return args["path"] != "" && outside(args) },
+			Run: func(ctx context.Context, args Args) (string, error) {
+				return search(ctx, args["pattern"], args["path"])
+			},
+			Title: func(args Args) string {
+				if args["path"] == "" {
+					return args["pattern"]
+				}
+				return args["pattern"] + " in " + shortPath(args["path"])
+			},
+			Summary: func(_ Args, out string) string {
+				if out == noMatches {
+					return "No matches"
+				}
+				return "Found " + plural(countLines(out), "line")
+			},
+		},
+	}
+}
+
+// allTools is the full list for the main agent. To add a tool, add an entry here.
+func allTools(a *Agent) []Tool {
+	return append(readTools(),
+		Tool{
+			Name:          "bash",
+			Description:   "Run a shell command in the working directory and return stdout and stderr together. Each call is a new shell, so cd and variables do not carry over. Stops after 2 minutes. Use it to list files, run tests and use git.",
+			Params:        []Param{{Name: "command", Description: "The command to run"}},
+			NeedsApproval: always,
+			Run:           func(ctx context.Context, args Args) (string, error) { return runBash(ctx, args["command"]) },
+			Title:         func(args Args) string { return args["command"] },
+		},
+		Tool{
+			Name:        "write",
+			Description: "Create a file, or replace the whole content of an existing one. Use edit for a small change.",
+			Params: []Param{
+				{Name: "path", Description: "Path of the file"},
+				{Name: "content", Description: "The full new content"},
+			},
+			NeedsApproval: always,
+			Run: func(_ context.Context, args Args) (string, error) {
+				return "ok", a.change(args["path"], func() error {
+					if err := os.MkdirAll(filepath.Dir(args["path"]), 0o755); err != nil {
+						return err
+					}
+					return os.WriteFile(args["path"], []byte(args["content"]), 0o644)
+				})
+			},
+			Title:   func(args Args) string { return shortPath(args["path"]) },
+			Detail:  func(args Args) string { return prefixLines("+ ", args["content"]) },
+			Summary: func(args Args, _ string) string { return "Wrote " + plural(countLines(args["content"]), "line") },
+		},
+		Tool{
 			Name:        "edit",
 			Description: "Replace one piece of text in a file. old must match the file exactly and appear exactly once, so include enough surrounding lines.",
 			Params: []Param{
-				{"path", "Path of the file"}, {"old", "The exact text to replace"}, {"new", "The text to put in its place"},
+				{Name: "path", Description: "Path of the file"},
+				{Name: "old", Description: "The exact text to replace"},
+				{Name: "new", Description: "The text to put in its place"},
 			},
 			NeedsApproval: always,
-			Describe: func(args Args) string {
-				return args["path"] + "\n" + prefixLines("- ", args["old"]) + "\n" + prefixLines("+ ", args["new"])
-			},
 			Run: func(_ context.Context, args Args) (string, error) {
-				return "ok", editFile(args["path"], args["old"], args["new"])
+				return "ok", a.change(args["path"], func() error { return editFile(args["path"], args["old"], args["new"]) })
+			},
+			Title:  func(args Args) string { return shortPath(args["path"]) },
+			Detail: func(args Args) string { return prefixLines("- ", args["old"]) + "\n" + prefixLines("+ ", args["new"]) },
+			Summary: func(args Args, _ string) string {
+				return fmt.Sprintf("Replaced %s with %s", plural(countLines(args["old"]), "line"), plural(countLines(args["new"]), "line"))
 			},
 		},
-		{
+		Tool{
 			Name:          "remember",
 			Description:   "Save one short fact for future chats in this project. Use it only when the user says to remember something, not for things they just mention. Never save passwords or keys.",
-			Params:        []Param{{"fact", "The fact, in one sentence"}},
+			Params:        []Param{{Name: "fact", Description: "The fact, in one sentence"}},
 			NeedsApproval: always,
-			Describe:      func(args Args) string { return args["fact"] },
 			Run:           func(_ context.Context, args Args) (string, error) { return "ok", remember(args["fact"]) },
+			Title:         func(args Args) string { return args["fact"] },
+			Summary:       func(Args, string) string { return "Saved in " + memoryFile },
 		},
+		Tool{
+			Name:          "todo",
+			Description:   "Write down your plan for a task with three or more steps, and update it as you go. Send the whole list every time.",
+			Params:        []Param{{Name: "list", Description: "One step per line: '[ ] step' to do, '[>] step' doing now, '[x] step' done"}},
+			NeedsApproval: never,
+			Run: func(_ context.Context, args Args) (string, error) {
+				a.todo = strings.TrimSpace(args["list"])
+				return "ok", nil
+			},
+			Title: func(Args) string { return "" },
+			Summary: func(args Args, _ string) string {
+				return strings.NewReplacer("[ ]", "☐", "[>]", "▶", "[x]", "✔").Replace(args["list"])
+			},
+		},
+		Tool{
+			Name:          "agent",
+			Description:   "Give a reading task to a helper with its own empty context, for example 'find where X is handled and explain how'. It can read and search files but not change anything. You get only its final answer, so use it when a question needs many files and you do not need to see them yourself. It knows nothing about this conversation: put everything it needs in the task.",
+			Params:        []Param{{Name: "task", Description: "The full task, and what the answer should contain"}},
+			NeedsApproval: never,
+			Run:           func(ctx context.Context, args Args) (string, error) { return a.delegate(ctx, args["task"]) },
+			Title:         func(args Args) string { return args["task"] },
+		},
+	)
+}
+
+// readFile returns part of a file. If there is more, it says so at the end.
+func readFile(path, start, count string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
 	}
+	lines := strings.SplitAfter(string(data), "\n")
+	if lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	from, limit := 1, readLimit
+	if start != "" {
+		if from, err = strconv.Atoi(start); err != nil || from < 1 {
+			return "", fmt.Errorf("start must be a number from 1")
+		}
+	}
+	if count != "" {
+		if limit, err = strconv.Atoi(count); err != nil || limit < 1 {
+			return "", fmt.Errorf("lines must be a number from 1")
+		}
+	}
+	if len(lines) == 0 {
+		return "", nil
+	}
+	if from > len(lines) {
+		return "", fmt.Errorf("the file has only %d lines", len(lines))
+	}
+	to := len(lines)
+	if limit < to-from+1 {
+		to = from + limit - 1
+	}
+	text := strings.Join(lines[from-1:to], "")
+	if from > 1 || to < len(lines) {
+		text = strings.TrimSuffix(text, "\n") + fmt.Sprintf("\n[lines %d-%d of %d]", from, to, len(lines))
+	}
+	return text, nil
 }
 
 func runBash(ctx context.Context, command string) (string, error) {
@@ -131,14 +271,24 @@ func editFile(path, old, new string) error {
 
 // parse reads the arguments and checks them. Models do send broken JSON sometimes.
 func (t Tool) parse(arguments string) (Args, error) {
-	var args Args
-	if err := json.Unmarshal([]byte(arguments), &args); err != nil {
+	var values map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(arguments), &values); err != nil {
 		return nil, fmt.Errorf("invalid arguments: %w", err)
 	}
+	args := Args{}
 	for _, p := range t.Params {
-		if _, ok := args[p.Name]; !ok {
-			return nil, fmt.Errorf("invalid arguments: %q is missing", p.Name)
+		raw, ok := values[p.Name]
+		if !ok || string(raw) == "null" {
+			if !p.Optional {
+				return nil, fmt.Errorf("invalid arguments: %q is missing", p.Name)
+			}
+			continue
 		}
+		var text string
+		if json.Unmarshal(raw, &text) != nil {
+			text = string(raw) // a number, for example 12
+		}
+		args[p.Name] = text
 	}
 	return args, nil
 }
@@ -172,22 +322,4 @@ func truncate(s string) string {
 	return strings.ToValidUTF8(s[:half], "") +
 		fmt.Sprintf("\n\n[... %d bytes left out ...]\n\n", len(s)-maxOutput) +
 		strings.ToValidUTF8(s[len(s)-half:], "")
-}
-
-// printable removes control characters, so that model output cannot use
-// terminal escape codes to hide part of a command from the user.
-func printable(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r == '\n' || r == '\t' {
-			return r
-		}
-		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
-			return '�'
-		}
-		return r
-	}, s)
-}
-
-func prefixLines(prefix, s string) string {
-	return prefix + strings.ReplaceAll(s, "\n", "\n"+prefix)
 }

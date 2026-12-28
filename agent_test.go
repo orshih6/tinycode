@@ -1,8 +1,8 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,10 +12,11 @@ import (
 )
 
 // newTestAgent returns an agent whose model gives the scripted answers in order.
-// Each answer is a whole response body. Requests are saved to *sent.
+// Requests are saved to *sent, and what the user sees goes to screenText(a).
 func newTestAgent(t *testing.T, allow bool, answers ...string) (a *Agent, sent *[]string) {
 	t.Helper()
 	t.Chdir(t.TempDir())
+	t.Setenv("HOME", t.TempDir())
 	sent = &[]string{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct{ Messages json.RawMessage }
@@ -28,26 +29,58 @@ func newTestAgent(t *testing.T, allow bool, answers ...string) (a *Agent, sent *
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
-		w.Write([]byte(answers[len(*sent)-1]))
+		answer := answers[len(*sent)-1]
+		if !strings.HasPrefix(answer, "{") {
+			w.Header().Set("Content-Type", "text/event-stream")
+		} else {
+			w.Header().Set("Content-Type", "application/json")
+		}
+		w.Write([]byte(answer))
 	}))
 	t.Cleanup(server.Close)
-	return &Agent{
+	noInput := make(chan string)
+	close(noInput)
+	a = &Agent{
 		model:    &Model{URL: server.URL},
-		settings: Settings{MaxSteps: 5, CompactAt: 1000},
-		tools:    defaultTools(),
-		approve:  func(context.Context, string, string) bool { return allow },
-		print:    func(string) {},
-	}, sent
+		settings: Settings{MaxSteps: 5, ClearAt: 1000, CompactAt: 1000},
+		approver: &Approver{lines: noInput, yolo: allow},
+		screen:   &Screen{w: &strings.Builder{}},
+	}
+	a.tools = allTools(a)
+	a.system = func() (string, error) { return "THE SYSTEM PROMPT", nil }
+	return a, sent
 }
 
+func screenText(a *Agent) string { return a.screen.w.(*strings.Builder).String() }
+
+// callAnswer is a streamed answer that asks for a tool. The arguments come in two pieces.
 func callAnswer(tool string, args map[string]string) string {
-	arguments, _ := json.Marshal(args)
-	quoted, _ := json.Marshal(string(arguments))
-	return `{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"reasoning":"keep me",
-		"tool_calls":[{"id":"call_1","type":"function","function":{"name":"` + tool + `","arguments":` + string(quoted) + `}}]}}]}`
+	data, _ := json.Marshal(args)
+	first, _ := json.Marshal(string(data[:1]))
+	second, _ := json.Marshal(string(data[1:]))
+	return `data: {"choices":[{"delta":{"reasoning":"keep me","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"` + tool + `","arguments":` + string(first) + `}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":` + string(second) + `}}]}}]}
+
+data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+`
 }
 
-const doneAnswer = `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"done"}}]}`
+func textAnswer(text string, tokens int) string {
+	quoted, _ := json.Marshal(text)
+	return fmt.Sprintf(`: a comment
+
+data: {"choices":[{"delta":{"content":%s}}]}
+
+data: {"choices":[{"delta":{"content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":%d,"cost":0.5}}
+
+data: [DONE]
+`, quoted, tokens)
+}
+
+var doneAnswer = textAnswer("done", 10)
 
 func TestLoopRunsToolAndSendsResultBack(t *testing.T) {
 	a, sent := newTestAgent(t, true, callAnswer("write", map[string]string{"path": "a/b.txt", "content": "hi"}), doneAnswer)

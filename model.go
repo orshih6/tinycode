@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -30,6 +31,7 @@ type Model struct {
 // Request is the whole text that the provider gets. It sees nothing else.
 type Request struct {
 	Model    string            `json:"model"`
+	Stream   bool              `json:"stream"`
 	Messages []json.RawMessage `json:"messages"`
 	Tools    any               `json:"tools"`
 }
@@ -37,36 +39,49 @@ type Request struct {
 // Message is a message that the harness writes. Role is "system", "user" or "tool".
 type Message struct {
 	Role       string `json:"role"`
-	Content    string `json:"content"`
 	ToolCallID string `json:"tool_call_id,omitempty"` // which call a "tool" message answers
+	Content    string `json:"content"`
 }
 
 // Reply is the model's answer: text, tool calls, or both.
 type Reply struct {
-	Content   string     `json:"content"`
-	ToolCalls []ToolCall `json:"tool_calls"`
-
-	FinishReason string          `json:"-"`
-	Raw          json.RawMessage `json:"-"` // sent back unchanged; some models put their reasoning in it
+	Content      string
+	ToolCalls    []ToolCall
+	FinishReason string
+	Raw          json.RawMessage // the whole message, sent back unchanged next time
+	Pieces       int             // how many pieces it arrived in
 }
 
 // ToolCall is the model asking the harness to run a tool.
 type ToolCall struct {
 	ID       string `json:"id"`
+	Type     string `json:"type"`
 	Function struct {
 		Name      string `json:"name"`
 		Arguments string `json:"arguments"` // JSON inside a string
 	} `json:"function"`
 }
 
+// Usage is what a call cost.
+type Usage struct {
+	InputTokens  int     `json:"prompt_tokens"`
+	OutputTokens int     `json:"completion_tokens"`
+	Cost         float64 `json:"cost"`
+	InputDetails struct {
+		CachedTokens int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+}
+
 // Call sends the conversation and returns the model's next message.
-func (m *Model) Call(ctx context.Context, messages []json.RawMessage, tools []Tool) (*Reply, error) {
-	request := Request{Model: m.Name, Messages: messages, Tools: toolSchemas(tools)}
+// onText, if not nil, gets the text while it is being written.
+func (m *Model) Call(ctx context.Context, messages []json.RawMessage, tools []Tool, onText func(string)) (*Reply, error) {
+	request := Request{Model: m.Name, Stream: true, Messages: messages, Tools: toolSchemas(tools)}
 	body, err := toJSON(request)
 	if err != nil {
 		return nil, err
 	}
 	m.showRequest(request, body)
+
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.URL, bytes.NewReader(body))
@@ -80,54 +95,36 @@ func (m *Model) Call(ctx context.Context, messages []json.RawMessage, tools []To
 		return nil, err
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(resp.Body)
+	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		return nil, m.readError(resp) // an error comes as normal JSON, not as a stream
+	}
+
+	reply, usage, err := readStream(resp.Body, onText)
+	m.Cost += usage.Cost
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("OpenRouter: %w", err)
+	}
+	if usage.InputTokens > 0 {
+		m.Context = usage.InputTokens + usage.OutputTokens
+		m.Cached = usage.InputDetails.CachedTokens
+	}
+	m.showReply(reply, usage)
+	return reply, nil
+}
+
+func (m *Model) readError(resp *http.Response) error {
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return err
 	}
 	m.showJSON(fmt.Sprintf("◄── RESPONSE %d: %s", m.calls, resp.Status), data)
-
-	type apiError struct {
-		Message string `json:"message"`
-	}
 	var out struct {
-		Error   *apiError `json:"error"`
-		Choices []struct {
-			Error        *apiError       `json:"error"`
-			FinishReason string          `json:"finish_reason"`
-			Message      json.RawMessage `json:"message"`
-		} `json:"choices"`
-		Usage struct {
-			TotalTokens  int     `json:"total_tokens"`
-			Cost         float64 `json:"cost"`
-			InputDetails struct {
-				CachedTokens int `json:"cached_tokens"`
-			} `json:"prompt_tokens_details"`
-		} `json:"usage"`
+		Error apiError `json:"error"`
 	}
-	if err := json.Unmarshal(data, &out); err != nil {
-		return nil, fmt.Errorf("OpenRouter: %s: unreadable response", resp.Status)
+	if json.Unmarshal(data, &out) != nil || out.Error.Message == "" {
+		out.Error.Message = "no answer"
 	}
-	m.Cost += out.Usage.Cost
-	if out.Usage.TotalTokens > 0 {
-		m.Context = out.Usage.TotalTokens
-		m.Cached = out.Usage.InputDetails.CachedTokens
-	}
-	// OpenRouter can report an error with status 200, so check the body as well.
-	switch {
-	case out.Error != nil:
-		return nil, fmt.Errorf("OpenRouter: %s: %s", resp.Status, out.Error.Message)
-	case resp.StatusCode != http.StatusOK || len(out.Choices) == 0:
-		return nil, fmt.Errorf("OpenRouter: %s: no answer", resp.Status)
-	case out.Choices[0].Error != nil:
-		return nil, fmt.Errorf("OpenRouter: %s", out.Choices[0].Error.Message)
-	}
-
-	choice := out.Choices[0]
-	reply := &Reply{FinishReason: choice.FinishReason, Raw: choice.Message}
-	if err := json.Unmarshal(choice.Message, reply); err != nil {
-		return nil, fmt.Errorf("OpenRouter: unreadable message: %w", err)
-	}
-	return reply, nil
+	return fmt.Errorf("OpenRouter: %s: %s", resp.Status, out.Error.Message)
 }
 
 // showRequest shows what is sent. The key is in a header, so it is never shown.
@@ -148,6 +145,14 @@ func (m *Model) showRequest(request Request, body []byte) {
 	m.showJSON(title, body)
 }
 
+func (m *Model) showReply(reply *Reply, usage Usage) {
+	data, err := toJSON(map[string]any{"finish_reason": reply.FinishReason, "message": reply.Raw, "usage": usage})
+	if err != nil {
+		return
+	}
+	m.showJSON(fmt.Sprintf("◄── RESPONSE %d: joined from %d pieces", m.calls, reply.Pieces), data)
+}
+
 func (m *Model) showJSON(title string, data []byte) {
 	if m.Show == nil {
 		return
@@ -157,7 +162,7 @@ func (m *Model) showJSON(title string, data []byte) {
 		pretty.Reset()
 		pretty.Write(data) // not JSON, for example an error page
 	}
-	m.Show("\n" + title + "\n" + pretty.String())
+	m.Show(title + "\n" + pretty.String())
 }
 
 // toJSON is json.Marshal, but keeps <, > and & readable.
@@ -171,13 +176,19 @@ func toJSON(v any) ([]byte, error) {
 
 // toolSchemas describes the tools to the model. This is all it knows about them.
 func toolSchemas(tools []Tool) []any {
-	var schemas []any
+	schemas := []any{}
 	for _, t := range tools {
 		properties := map[string]any{}
 		required := []string{}
 		for _, p := range t.Params {
-			properties[p.Name] = map[string]string{"type": "string", "description": p.Description}
-			required = append(required, p.Name)
+			kind := "string"
+			if p.Number {
+				kind = "integer"
+			}
+			properties[p.Name] = map[string]string{"type": kind, "description": p.Description}
+			if !p.Optional {
+				required = append(required, p.Name)
+			}
 		}
 		schemas = append(schemas, map[string]any{
 			"type": "function",

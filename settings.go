@@ -20,6 +20,7 @@ import (
 type Settings struct {
 	Model        string `json:"model"`        // any OpenRouter model that supports tools
 	MaxSteps     int    `json:"maxSteps"`     // how many times the loop may go round
+	ClearAt      int    `json:"clearAt"`      // remove old tool results when the context has more tokens than this
 	CompactAt    int    `json:"compactAt"`    // make a summary when the context has more tokens than this
 	APIKeyHelper string `json:"apiKeyHelper"` // a command that prints the key; your file only
 
@@ -32,7 +33,7 @@ type Settings struct {
 
 // loadSettings starts from the defaults and puts each file on top.
 func loadSettings(home, project string) (Settings, error) {
-	s := Settings{Model: "deepseek/deepseek-v4.1-flash-1214", MaxSteps: 50, CompactAt: 100_000}
+	s := Settings{Model: "deepseek/deepseek-v4.1-flash-1214", MaxSteps: 50, ClearAt: 50_000, CompactAt: 100_000}
 	userFile := filepath.Join(home, ".tinycode", "settings.json")
 	projectFile := filepath.Join(project, ".tinycode", "settings.json")
 
@@ -62,6 +63,9 @@ func (s *Settings) apply(top Settings) {
 	}
 	if top.MaxSteps > 0 {
 		s.MaxSteps = top.MaxSteps
+	}
+	if top.ClearAt > 0 {
+		s.ClearAt = top.ClearAt
 	}
 	if top.CompactAt > 0 {
 		s.CompactAt = top.CompactAt
