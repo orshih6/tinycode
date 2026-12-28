@@ -22,6 +22,13 @@ Keep replies short and in plain text.
 Working directory: %s
 System: %s`
 
+const help = `/show        show or hide the text of every API call
+/expand [n]  show a tool call in full
+/compact     replace the conversation with a summary
+/clear       start a new chat
+/exit        quit
+Ctrl-C       stop the current turn`
+
 func main() {
 	model := flag.String("model", "", "OpenRouter model to use, instead of the one in settings.json")
 	show := flag.Bool("show", false, "print the text of every API request and response")
@@ -39,11 +46,6 @@ func main() {
 	}
 	os.Unsetenv("OPENROUTER_API_KEY") // so that commands the model runs cannot read it
 
-	system, err := buildSystemPrompt()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
-	}
 	lines := readLines()
 	agent := &Agent{
 		model:    &Model{URL: openRouterURL, Key: key, Name: settings.Model},
@@ -55,22 +57,34 @@ func main() {
 	if *show {
 		agent.model.Show = agent.print
 	}
-	reset := func() {
+	reset := func() error { // starts a new chat, with the memory as it is now
+		system, err := buildSystemPrompt()
+		if err != nil {
+			return err
+		}
 		agent.messages = []json.RawMessage{}
 		agent.runs = nil
+		agent.model.Context = 0
 		agent.add(Message{Role: "system", Content: system})
+		return nil
 	}
-	reset()
+	if err := reset(); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+	ask := func(prompt string) error {
+		return runTurn(agent, func(ctx context.Context) error { return agent.Run(ctx, prompt) })
+	}
 
 	if flag.NArg() > 0 {
-		if err := runTurn(agent, strings.Join(flag.Args(), " ")); err != nil {
+		if err := ask(strings.Join(flag.Args(), " ")); err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			os.Exit(1)
 		}
 		return
 	}
 
-	fmt.Printf("tinycode · %s · /show shows the API calls, /expand shows a tool call in full, /clear starts again, /exit quits, Ctrl-C stops a turn\n", settings.Model)
+	fmt.Printf("tinycode · %s · /help lists the commands\n", settings.Model)
 	for {
 		fmt.Print("\n> ")
 		line, ok := <-lines
@@ -83,8 +97,11 @@ func main() {
 			expand(agent, strings.TrimSpace(number))
 			continue
 		}
+		err := error(nil)
 		switch line {
 		case "":
+		case "/help":
+			fmt.Println(help)
 		case "/exit":
 			return
 		case "/show":
@@ -96,14 +113,18 @@ func main() {
 				fmt.Println("API calls are hidden")
 			}
 		case "/clear":
-			reset()
-			fmt.Println("cleared")
-		default:
-			if err := runTurn(agent, line); errors.Is(err, context.Canceled) {
-				fmt.Println("\nstopped")
-			} else if err != nil {
-				fmt.Fprintln(os.Stderr, "error:", err)
+			if err = reset(); err == nil {
+				fmt.Println("cleared")
 			}
+		case "/compact":
+			err = runTurn(agent, agent.compact)
+		default:
+			err = ask(line)
+		}
+		if errors.Is(err, context.Canceled) {
+			fmt.Println("\nstopped")
+		} else if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
 		}
 	}
 }
@@ -142,19 +163,21 @@ func setup(model string) (Settings, string, error) {
 	return settings, key, err
 }
 
-// runTurn runs one prompt; Ctrl-C stops the turn, not the program.
-func runTurn(a *Agent, prompt string) error {
+// runTurn runs one piece of work; Ctrl-C stops the work, not the program.
+func runTurn(a *Agent, work func(context.Context) error) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	err := a.Run(ctx, prompt)
-	fmt.Printf("  [%d messages · %d tokens · $%.4f so far]\n", len(a.messages), a.model.Tokens, a.model.Cost)
+	err := work(ctx)
+	if a.model.Context > 0 {
+		fmt.Printf("  [context %d tokens, %d from cache · $%.4f so far]\n", a.model.Context, a.model.Cached, a.model.Cost)
+	}
 	if ctx.Err() != nil {
 		return context.Canceled
 	}
 	return err
 }
 
-// buildSystemPrompt adds the project's own AGENTS.md or CLAUDE.md, if there is one.
+// buildSystemPrompt adds the project's own AGENTS.md or CLAUDE.md, and the memory.
 func buildSystemPrompt() (string, error) {
 	wd, err := os.Getwd()
 	if err != nil {
@@ -163,8 +186,16 @@ func buildSystemPrompt() (string, error) {
 	prompt := fmt.Sprintf(systemPrompt, wd, runtime.GOOS)
 	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
 		if data, err := os.ReadFile(name); err == nil {
-			return prompt + "\n\nProject instructions from " + name + ":\n\n" + string(data), nil
+			prompt += "\n\nProject instructions from " + name + ":\n\n" + string(data)
+			break
 		}
+	}
+	facts, err := memory()
+	if err != nil {
+		return "", err
+	}
+	if facts != "" {
+		prompt += "\n\nFacts you saved in earlier chats:\n\n" + facts
 	}
 	return prompt, nil
 }

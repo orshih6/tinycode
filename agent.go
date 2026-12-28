@@ -18,15 +18,24 @@ type Agent struct {
 	// so the whole list is sent every time.
 	messages []json.RawMessage
 
-	runs []ToolRun // finished tool calls, for /expand
+	request string    // the user's latest request, kept word for word by compact
+	runs    []ToolRun // finished tool calls, for /expand
 }
 
 // Run is the agent loop. Everything else in this program supports it.
 func (a *Agent) Run(ctx context.Context, prompt string) error {
+	a.request = prompt
 	a.add(Message{Role: "user", Content: prompt})
 
 	// THE LOOP. maxSteps stops a model that never finishes.
 	for step := 0; step < a.settings.MaxSteps; step++ {
+		// 0. If the list has become too long, replace it with a summary.
+		if a.model.Context > a.settings.CompactAt {
+			if err := a.compact(ctx); err != nil {
+				return err
+			}
+		}
+
 		// 1. Send all messages and the tool list to the model.
 		reply, err := a.model.Call(ctx, a.messages, a.tools)
 		if err != nil {

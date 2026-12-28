@@ -55,9 +55,10 @@ To see the JSON of every step, read [What is sent to the provider](docs/api-call
 |---|---|---|
 | **Loop** | Calls the model until it stops asking for tools | `Run` in [agent.go](agent.go) |
 | **Messages** | The memory. Models remember nothing, so the whole list is sent each time | `messages` in [agent.go](agent.go) |
-| **Tools** | `bash`, `read`, `write`, `edit`. The model sees only a name, a description and the arguments | [tools.go](tools.go) |
+| **Tools** | `bash`, `read`, `write`, `edit`, `remember`. The model sees only a name, a description and the arguments | [tools.go](tools.go) |
 | **Model** | One HTTP request to OpenRouter | [model.go](model.go) |
 | **Permission** | Asks you before anything that can change your computer | `approver` in [main.go](main.go) |
+| **Context** | Keeps the message list small, and remembers facts for the next chat | [context.go](context.go) |
 | **Settings** | Your choices, read once at the start | [settings.go](settings.go) |
 
 Three ideas that are easy to miss:
@@ -90,7 +91,7 @@ Tool calls are shown short, and the full text is one command away:
 > /expand 1
 ```
 
-This changes only your screen; the model always gets the full result. In the chat, `/expand` alone opens the last call, `/show` prints the text of every API request and response, `/clear` starts again, `/exit` quits and Ctrl-C stops the current turn.
+This changes only your screen; the model always gets the full result. In the chat, `/expand` alone opens the last call, `/show` prints the text of every API request and response, `/compact` makes a summary, `/clear` starts again, `/exit` quits and Ctrl-C stops the current turn.
 
 ## Settings
 
@@ -110,6 +111,7 @@ Each step wins over the one before it. `allow` and `deny` lists are added togeth
 {
   "model": "deepseek/deepseek-v4.1-flash-1214",
   "maxSteps": 50,
+  "compactAt": 100000,
   "apiKeyHelper": "security find-generic-password -s openrouter -w",
   "permissions": {
     "allow": ["bash(go test ./...)", "bash(git status)"],
@@ -133,13 +135,14 @@ For instructions in plain words, put an `AGENTS.md` or `CLAUDE.md` in the projec
 2. [model.go](model.go): what is sent and what comes back
 3. [tools.go](tools.go): how a tool is described and run
 4. [main.go](main.go): the chat and the permission question
-5. [settings.go](settings.go) and [view.go](view.go): the settings files and the short view
+5. [context.go](context.go): compaction and memory, explained in [How the context is managed](docs/context.md)
+6. [settings.go](settings.go) and [view.go](view.go): the settings files and the short view
 
 Then add a tool of your own: one more entry in `defaultTools`.
 
 ## What bigger agents add
 
-Claude Code, [opencode](https://github.com/anomalyco/opencode) and [pi](https://github.com/earendil-works/pi) have a loop like this one inside. Around it they add, for example, streaming, a summary of old messages when the list gets too long, saved sessions, MCP tools and sub-agents. [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent) is another small one that is good to read.
+Claude Code, [opencode](https://github.com/anomalyco/opencode) and [pi](https://github.com/earendil-works/pi) have a loop like this one inside. Around it they add, for example, streaming, saved sessions, MCP tools and sub-agents. [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent) is another small one that is good to read.
 
 ## License
 

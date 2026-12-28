@@ -85,6 +85,14 @@ func defaultTools() []Tool {
 				return "ok", editFile(args["path"], args["old"], args["new"])
 			},
 		},
+		{
+			Name:          "remember",
+			Description:   "Save one short fact for future chats in this project. Use it when the user asks you to remember something. Never save passwords or keys.",
+			Params:        []Param{{"fact", "The fact, in one sentence"}},
+			NeedsApproval: always,
+			Describe:      func(args Args) string { return args["fact"] },
+			Run:           func(_ context.Context, args Args) (string, error) { return "ok", remember(args["fact"]) },
+		},
 	}
 }
 

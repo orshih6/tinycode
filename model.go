@@ -14,11 +14,13 @@ const openRouterURL = "https://openrouter.ai/api/v1/chat/completions"
 
 // Model talks to OpenRouter, which offers models from many companies through one API.
 type Model struct {
-	URL    string
-	Key    string
-	Name   string
-	Tokens int     // tokens used so far, input and output
-	Cost   float64 // US dollars spent so far
+	URL  string
+	Key  string
+	Name string
+	Cost float64 // US dollars spent so far
+
+	Context int // tokens in the conversation at the last call
+	Cached  int // how many of them the provider still had from the call before
 
 	Show       func(text string) // if set, gets the text of every request and response
 	calls      int
@@ -95,15 +97,21 @@ func (m *Model) Call(ctx context.Context, messages []json.RawMessage, tools []To
 			Message      json.RawMessage `json:"message"`
 		} `json:"choices"`
 		Usage struct {
-			TotalTokens int     `json:"total_tokens"`
-			Cost        float64 `json:"cost"`
+			TotalTokens  int     `json:"total_tokens"`
+			Cost         float64 `json:"cost"`
+			InputDetails struct {
+				CachedTokens int `json:"cached_tokens"`
+			} `json:"prompt_tokens_details"`
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(data, &out); err != nil {
 		return nil, fmt.Errorf("OpenRouter: %s: unreadable response", resp.Status)
 	}
-	m.Tokens += out.Usage.TotalTokens
 	m.Cost += out.Usage.Cost
+	if out.Usage.TotalTokens > 0 {
+		m.Context = out.Usage.TotalTokens
+		m.Cached = out.Usage.InputDetails.CachedTokens
+	}
 	// OpenRouter can report an error with status 200, so check the body as well.
 	switch {
 	case out.Error != nil:

@@ -33,7 +33,7 @@ func newTestAgent(t *testing.T, allow bool, answers ...string) (a *Agent, sent *
 	t.Cleanup(server.Close)
 	return &Agent{
 		model:    &Model{URL: server.URL},
-		settings: Settings{MaxSteps: 5},
+		settings: Settings{MaxSteps: 5, CompactAt: 1000},
 		tools:    defaultTools(),
 		approve:  func(context.Context, string, string) bool { return allow },
 		print:    func(string) {},
