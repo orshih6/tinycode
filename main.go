@@ -24,7 +24,7 @@ System: %s`
 
 func main() {
 	model := flag.String("model", "", "OpenRouter model to use, instead of the one in settings.json")
-	show := flag.Bool("show", false, "print every message in the conversation")
+	show := flag.Bool("show", false, "print the text of every API request and response")
 	yolo := flag.Bool("yolo", false, "run every tool without asking")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: tinycode [flags] [prompt]\n\nWith a prompt: do it and exit. Without: start a chat.")
@@ -51,7 +51,9 @@ func main() {
 		tools:    defaultTools(),
 		approve:  approver(lines, *yolo),
 		print:    func(text string) { fmt.Println(printable(text)) },
-		show:     *show,
+	}
+	if *show {
+		agent.model.Show = agent.print
 	}
 	reset := func() {
 		agent.messages = []json.RawMessage{}
@@ -68,7 +70,7 @@ func main() {
 		return
 	}
 
-	fmt.Printf("tinycode · %s · /expand shows a tool call in full, /clear starts again, /exit quits, Ctrl-C stops a turn\n", settings.Model)
+	fmt.Printf("tinycode · %s · /show shows the API calls, /expand shows a tool call in full, /clear starts again, /exit quits, Ctrl-C stops a turn\n", settings.Model)
 	for {
 		fmt.Print("\n> ")
 		line, ok := <-lines
@@ -85,6 +87,14 @@ func main() {
 		case "":
 		case "/exit":
 			return
+		case "/show":
+			if agent.model.Show == nil {
+				agent.model.Show = agent.print
+				fmt.Println("API calls are shown from now on; /show again hides them")
+			} else {
+				agent.model.Show = nil
+				fmt.Println("API calls are hidden")
+			}
 		case "/clear":
 			reset()
 			fmt.Println("cleared")

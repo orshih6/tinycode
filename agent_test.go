@@ -127,3 +127,21 @@ func TestInsideWorkdir(t *testing.T) {
 		}
 	}
 }
+
+func TestShowPrintsTheAPICalls(t *testing.T) {
+	a, _ := newTestAgent(t, true, callAnswer("bash", map[string]string{"command": "echo a && echo b"}), doneAnswer)
+	a.model.Key = "top-secret"
+	var shown strings.Builder
+	a.model.Show = func(text string) { shown.WriteString(text) }
+	if err := a.Run(t.Context(), "this && that"); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"REQUEST 1", "RESPONSE 1", "REQUEST 2", "RESPONSE 2", "this && that", `"content": "a\nb\n"`} {
+		if !strings.Contains(shown.String(), want) {
+			t.Errorf("%s is not shown", want)
+		}
+	}
+	if strings.Contains(shown.String(), "top-secret") {
+		t.Error("the key is shown")
+	}
+}

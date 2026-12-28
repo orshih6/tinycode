@@ -13,7 +13,6 @@ type Agent struct {
 	tools    []Tool
 	approve  func(ctx context.Context, tool, detail string) bool
 	print    func(text string)
-	show     bool // print every message, to see what the model sees
 
 	// messages is the only memory. The model remembers nothing between calls,
 	// so the whole list is sent every time.
@@ -98,7 +97,7 @@ func (a *Agent) runTool(ctx context.Context, run *ToolRun, arguments string) (st
 }
 
 func (a *Agent) add(m Message) {
-	raw, err := json.Marshal(m)
+	raw, err := toJSON(m)
 	if err != nil {
 		panic(err) // Message holds only strings, so this cannot happen
 	}
@@ -107,7 +106,4 @@ func (a *Agent) add(m Message) {
 
 func (a *Agent) addRaw(raw json.RawMessage) {
 	a.messages = append(a.messages, raw)
-	if a.show {
-		a.print(fmt.Sprintf("  [message %d] %s", len(a.messages), raw))
-	}
 }

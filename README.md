@@ -72,7 +72,7 @@ export OPENROUTER_API_KEY=...        # https://openrouter.ai/keys
 
 tinycode                             # chat
 tinycode "explain this project"      # one task, then exit
-tinycode -show "count the go files"  # print every message: the best way to learn
+tinycode -show "count the go files"  # print every API call: the best way to learn
 tinycode -model z-ai/glm-5.4         # another model
 ```
 
@@ -88,7 +88,7 @@ Tool calls are shown short, and the full text is one command away:
 > /expand 1
 ```
 
-This changes only your screen; the model always gets the full result. In the chat, `/expand` alone opens the last call, `/clear` starts again, `/exit` quits and Ctrl-C stops the current turn.
+This changes only your screen; the model always gets the full result. In the chat, `/expand` alone opens the last call, `/show` prints the text of every API request and response, `/clear` starts again, `/exit` quits and Ctrl-C stops the current turn.
 
 ## Settings
 

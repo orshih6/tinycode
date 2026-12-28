@@ -19,6 +19,17 @@ type Model struct {
 	Name   string
 	Tokens int     // tokens used so far, input and output
 	Cost   float64 // US dollars spent so far
+
+	Show       func(text string) // if set, gets the text of every request and response
+	calls      int
+	toolsShown bool
+}
+
+// Request is the whole text that the provider gets. It sees nothing else.
+type Request struct {
+	Model    string            `json:"model"`
+	Messages []json.RawMessage `json:"messages"`
+	Tools    any               `json:"tools"`
 }
 
 // Message is a message that the harness writes. Role is "system", "user" or "tool".
@@ -48,14 +59,12 @@ type ToolCall struct {
 
 // Call sends the conversation and returns the model's next message.
 func (m *Model) Call(ctx context.Context, messages []json.RawMessage, tools []Tool) (*Reply, error) {
-	body, err := json.Marshal(map[string]any{
-		"model":    m.Name,
-		"messages": messages,
-		"tools":    toolSchemas(tools),
-	})
+	request := Request{Model: m.Name, Messages: messages, Tools: toolSchemas(tools)}
+	body, err := toJSON(request)
 	if err != nil {
 		return nil, err
 	}
+	m.showRequest(request, body)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.URL, bytes.NewReader(body))
@@ -73,6 +82,7 @@ func (m *Model) Call(ctx context.Context, messages []json.RawMessage, tools []To
 	if err != nil {
 		return nil, err
 	}
+	m.showJSON(fmt.Sprintf("◄── RESPONSE %d: %s", m.calls, resp.Status), data)
 
 	type apiError struct {
 		Message string `json:"message"`
@@ -110,6 +120,45 @@ func (m *Model) Call(ctx context.Context, messages []json.RawMessage, tools []To
 		return nil, fmt.Errorf("OpenRouter: unreadable message: %w", err)
 	}
 	return reply, nil
+}
+
+// showRequest shows what is sent. The key is in a header, so it is never shown.
+func (m *Model) showRequest(request Request, body []byte) {
+	m.calls++
+	if m.Show == nil {
+		return
+	}
+	title := fmt.Sprintf("──► REQUEST %d: POST %s (%d bytes)", m.calls, m.URL, len(body))
+	if m.toolsShown {
+		// The tools are sent every time, but they are long and never change.
+		request.Tools = "(sent again in full, the same as before)"
+		if short, err := toJSON(request); err == nil {
+			body = short
+		}
+	}
+	m.toolsShown = true
+	m.showJSON(title, body)
+}
+
+func (m *Model) showJSON(title string, data []byte) {
+	if m.Show == nil {
+		return
+	}
+	var pretty bytes.Buffer
+	if json.Indent(&pretty, bytes.TrimSpace(data), "", "  ") != nil {
+		pretty.Reset()
+		pretty.Write(data) // not JSON, for example an error page
+	}
+	m.Show("\n" + title + "\n" + pretty.String())
+}
+
+// toJSON is json.Marshal, but keeps <, > and & readable.
+func toJSON(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	err := encoder.Encode(v)
+	return bytes.TrimSpace(buf.Bytes()), err
 }
 
 // toolSchemas describes the tools to the model. This is all it knows about them.
