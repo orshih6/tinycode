@@ -191,6 +191,22 @@ For instructions in plain words, put an `AGENTS.md` or `CLAUDE.md` in the projec
 
 Then add a tool of your own: one more entry in `allTools`.
 
+## How good is it?
+
+[bench/swebench.py](bench/swebench.py) gives tinycode real bugs from [SWE-bench Verified](https://www.swebench.com) and checks the fixes with the official grader. One run with 10 random tasks (version `ef46f6d`, `deepseek/deepseek-v4.1-flash-1214`), next to results from the public leaderboard:
+
+| Agent, same 10 tasks | Solved | Cost |
+|---|---|---|
+| mini-swe-agent, Claude 4.5 Opus (high) | 9 | $7.19 |
+| **tinycode, DeepSeek V4.1 Flash** | **7** (8 without a broken test) | **$0.10** |
+| mini-swe-agent, Claude 4.5 Sonnet (high) | 7 | $6.26 |
+| mini-swe-agent, Claude 4.5 Opus (medium) | 6 | $5.97 |
+| mini-swe-agent, DeepSeek V3.2 Reasoner | 6 | $0.20 |
+
+- **Ten tasks are few.** Opus solved 9 in one run and 6 in another, so a difference of two or three can be luck. The models also differ, so this does not show which harness is better.
+- **The broken test** needs a website that has changed. It fails here even with the correct answer.
+- **The internet was closed.** In several tasks the model tried to download the real fix from GitHub or PyPI. If your benchmark lets it, you measure copying.
+
 ## What bigger agents add
 
 [opencode](https://github.com/anomalyco/opencode) and [pi](https://github.com/earendil-works/pi) have a loop like this one inside. [Claude Code compared](docs/claude-code.md) lists what is still missing here. [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent) is another small one that is good to read.
