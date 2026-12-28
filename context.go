@@ -75,7 +75,7 @@ func (a *Agent) clearOldResults() {
 	}
 	a.messages = append(messages[:first:first], withoutReasoning(messages[first:])...)
 	a.model.Context -= saved / 4
-	a.screen.Note(fmt.Sprintf("[removed %d old tool results, about %d tokens]", count, saved/4))
+	a.screen.Note(fmt.Sprintf("removed %d old tool results, about %d tokens", count, saved/4))
 }
 
 // compact asks the model for a summary of the old messages and puts it in their
@@ -124,7 +124,7 @@ func (a *Agent) compact(ctx context.Context, keep int) error {
 	a.add(Message{Role: "user", Content: text})
 	a.messages = append(a.messages, recent...)
 	a.model.Context = 0 // not known until the next call
-	a.screen.Note(fmt.Sprintf("[compacted %s into a summary; kept the newest %d]", plural(cut-1, "message"), len(recent)))
+	a.screen.Note(fmt.Sprintf("compacted %s into a summary; kept the newest %d", plural(cut-1, "message"), len(recent)))
 	return nil
 }
 

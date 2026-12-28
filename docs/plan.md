@@ -24,12 +24,12 @@ From a real run, shortened:
 1. main.go: add func min(n []int) int below avg.
 2. Check: go vet . and go run .
 
-  do this plan? [y]es / [n]o / or type what to change: put it into a new file min.go
+Do this plan? yes / no / or type what to change: put it into a new file min.go
 
 1. Create min.go with func min(n []int) int. main.go is left as it is.
 2. Check: go vet . and go run .
 
-  do this plan? [y]es / [n]o / or type what to change: y
+Do this plan? yes / no / or type what to change: y
 
 ● write min.go
 ```

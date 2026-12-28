@@ -14,7 +14,7 @@ import (
 
 const systemPrompt = `You are a coding agent working in the user's terminal.
 Look at the relevant files before you change them, make the smallest change that does the job, and check that it works.
-Keep replies short and in plain text.
+Keep replies short. You can use simple Markdown, but no tables. The user has seen the output of your tools, so do not repeat it.
 
 Working directory: %s
 System: %s`
@@ -107,7 +107,7 @@ func start(screen *Screen, model string, show, yolo, goOn bool, prompt string) e
 		}
 	}
 	if len(extras) > 0 {
-		screen.Note("[" + strings.Join(extras, ", ") + "]")
+		screen.Note(strings.Join(extras, ", "))
 	}
 	(&Chat{agent: agent, input: input}).loop()
 	return nil

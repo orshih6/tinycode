@@ -54,6 +54,21 @@ After joining, it is the same message as without streaming, and this goes into t
 }
 ```
 
+## Showing Markdown
+
+Models write Markdown, for example `**bold**` and lists. The raw signs are hard to read, so [markdown.go](../markdown.go) draws them in the terminal. But the text comes in pieces, and a piece can end in the middle of a sign:
+
+```json
+{ "choices": [{ "delta": { "content": "This is **bo" } }] }
+```
+```json
+{ "choices": [{ "delta": { "content": "ld** text" } }] }
+```
+
+So `Markdown` waits until a **word** is complete, and then draws it. A word is also what it must know to start a new row at the right place. Inside a code block it waits for the whole line.
+
+This changes only your screen. The model gets back exactly what it wrote. And if the output goes to a file, nothing is changed either.
+
 ## The code
 
 `readStream` in [stream.go](../stream.go) does both jobs, print and join. The heart of it:

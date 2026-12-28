@@ -36,6 +36,8 @@ type Prompt struct {
 	TypeColor   string          // for what the user types
 	Commands    []Command       // shown in a list after "/"
 	Files       func() []string // shown in a list after "@"
+	Keys        string          // these keys answer at once, without Enter
+	Erase       bool            // remove the question after the answer
 	Fresh       bool            // ignore keys from before the question: nobody can say yes too early
 }
 
@@ -174,7 +176,11 @@ func (e *Editor) press(k Key) outcome {
 	matches, open := e.matches()
 	switch k.Name {
 	case "":
+		first := len(e.text) == 0
 		e.replace(e.cursor, e.cursor, []rune(k.Text))
+		if first && len(k.Text) == 1 && strings.Contains(e.prompt.Keys, strings.ToLower(k.Text)) {
+			return submitted
+		}
 	case "enter":
 		if open && len(matches) > 0 {
 			_, word := e.word()
@@ -461,6 +467,13 @@ func (e *Editor) list(room int) []string {
 
 // finish leaves the line on the screen without the list, and goes below it.
 func (e *Editor) finish() {
+	if e.prompt.Erase {
+		if e.row > 0 {
+			fmt.Fprintf(e.screen.w, "\x1b[%dA", e.row)
+		}
+		fmt.Fprint(e.screen.w, "\r\x1b[J")
+		return
+	}
 	e.closed, e.cursor = true, len(e.text)
 	e.prompt.Commands = nil // no hint either
 	e.draw()

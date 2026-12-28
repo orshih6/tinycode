@@ -52,7 +52,7 @@ It is so fast that you see only the change. Claude Code and other agents in the 
 
 ## A safety detail
 
-When tinycode asks "allow?", it first throws away all keys from before the question. If not, a `y` that you typed while the model was thinking would say yes to a command that you have not seen.
+When tinycode asks "Allow?", one key is enough: `y`, `n` or `a`. The question then disappears, because the result below the command says enough. tinycode first throws away all keys from before the question. If not, a `y` that you typed while the model was thinking would say yes to a command that you have not seen.
 
 ## The code
 

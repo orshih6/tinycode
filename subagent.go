@@ -114,7 +114,7 @@ func (a *Agent) delegate(ctx context.Context, name, task string) (string, error)
 	a.mu.Lock()
 	a.changes = append(a.changes, sub.changes...) // so that you can undo them
 	a.mu.Unlock()
-	sub.screen.Note(fmt.Sprintf("[the helper used %d tokens; we get back about %d]", model.Context, len(sub.answer)/4))
+	sub.screen.Note(fmt.Sprintf("the helper used %d tokens; we get back about %d", model.Context, len(sub.answer)/4))
 	return sub.answer, err
 }
 

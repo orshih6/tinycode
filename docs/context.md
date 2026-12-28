@@ -9,7 +9,7 @@
 tinycode shows the size after every answer:
 
 ```text
-[context 11298 tokens, 9638 from cache · $0.0032 so far]
+context 11298 tokens, 9638 from cache · $0.0032 so far
 ```
 
 ## The big picture

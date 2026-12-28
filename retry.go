@@ -45,7 +45,7 @@ func (m *Model) Call(ctx context.Context, messages []json.RawMessage, tools []To
 			return nil, fmt.Errorf("%w (the provider says: wait %s)", err, wait)
 		}
 		if m.Note != nil {
-			m.Note(fmt.Sprintf("[%v; trying again in %s]", err, wait))
+			m.Note(fmt.Sprintf("%v; trying again in %s", err, wait))
 		}
 		select {
 		case <-ctx.Done():

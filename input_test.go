@@ -75,6 +75,16 @@ func TestEditorKeys(t *testing.T) {
 	}
 }
 
+func TestAnswerWithOneKey(t *testing.T) {
+	for keys, want := range map[string]outcome{"y": submitted, "N": submitted, "x": typing, "xy": typing, "\r": submitted} {
+		e := newEditor()
+		e.prompt = Prompt{Text: "Allow? ", Keys: "yn", Erase: true}
+		if got := typeKeys(t, e, keys); got != want {
+			t.Errorf("%q gives %v", keys, got)
+		}
+	}
+}
+
 func TestFileList(t *testing.T) {
 	files := []string{"docs/main.md", "main.go", "remain.txt", "x/other.go"}
 	for _, c := range []struct {

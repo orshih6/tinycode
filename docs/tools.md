@@ -111,7 +111,7 @@ Without this message the model would still believe that its change is there. If 
  2  Create a file a.txt with the text one
  1  Create b.txt with the text two, and change a.txt to three
 > /rewind 1
-  [back to before: Create b.txt with the text two, and change a.txt to three]
+  back to before: Create b.txt with the text two, and change a.txt to three
 ```
 
 What does the model get to see?

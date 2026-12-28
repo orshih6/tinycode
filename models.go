@@ -101,7 +101,7 @@ func (a *Agent) changeModel(ctx context.Context, name string) error {
 			for _, i := range found[:min(len(found), 15)] {
 				a.screen.Print(i.String())
 			}
-			a.screen.Note(fmt.Sprintf("[%d models have %q in the name; write more of it]", len(found), name))
+			a.screen.Note(fmt.Sprintf("%d models have %q in the name; write more of it", len(found), name))
 			return nil
 		}
 		info, name = found[0], found[0].ID

@@ -74,7 +74,7 @@ func (c *Chat) loop() {
 		}
 		err := c.run(command, strings.TrimSpace(argument), line)
 		if errors.Is(err, context.Canceled) {
-			c.agent.screen.Note("[stopped]")
+			c.agent.screen.Note("stopped")
 		} else if err != nil {
 			c.agent.screen.Error(err)
 		}
@@ -92,10 +92,10 @@ func (c *Chat) run(command, argument, line string) error {
 	case "/show":
 		if a.model.Show == nil {
 			a.model.Show = a.screen.API
-			a.screen.Note("[API calls are shown from now on; /show again hides them]")
+			a.screen.Note("API calls are shown from now on; /show again hides them")
 		} else {
 			a.model.Show = nil
-			a.screen.Note("[API calls are hidden]")
+			a.screen.Note("API calls are hidden")
 		}
 		return nil
 	case "/plan":
@@ -111,7 +111,7 @@ func (c *Chat) run(command, argument, line string) error {
 		if err != nil {
 			return err
 		}
-		a.screen.Note("[" + path + " is as it was before]")
+		a.screen.Note(path + " is as it was before")
 		return a.save()
 	case "/rewind":
 		if argument == "" {
@@ -122,7 +122,7 @@ func (c *Chat) run(command, argument, line string) error {
 		if err != nil {
 			return err
 		}
-		a.screen.Note("[back to before: " + point.Prompt + "]")
+		a.screen.Note("back to before: " + point.Prompt)
 		return a.save()
 	case "/todo":
 		if a.todo == "" {
@@ -136,7 +136,7 @@ func (c *Chat) run(command, argument, line string) error {
 		if err := a.newChat(); err != nil {
 			return err
 		}
-		a.screen.Note("[new chat]")
+		a.screen.Note("new chat")
 		return nil
 	case "/sessions":
 		return a.listSessions()
@@ -196,7 +196,8 @@ func (a *Agent) turn(work func(context.Context) error) error {
 		err = context.Canceled
 	}
 	if a.model.Context > 0 {
-		a.screen.Note(fmt.Sprintf("[context %d tokens, %d from cache · $%.4f so far]", a.model.Context, a.model.Cached, a.model.Meter.Cost()))
+		fmt.Fprintln(a.screen.w)
+		a.screen.Note(fmt.Sprintf("context %d tokens, %d from cache · $%.4f so far", a.model.Context, a.model.Cached, a.model.Meter.Cost()))
 	}
 	return errors.Join(err, a.save())
 }
@@ -246,7 +247,7 @@ func (a *Agent) resumeNumber(number string) error {
 	if err != nil {
 		return err
 	}
-	a.screen.Note(fmt.Sprintf("[going on with %q, %d messages]", s.Title, len(s.Messages)))
+	a.screen.Note(fmt.Sprintf("going on with %q, %d messages", s.Title, len(s.Messages)))
 	return nil
 }
 
@@ -284,7 +285,7 @@ func (p *Approver) trustProject(s *Screen, question string) bool {
 	s.Print(question)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	answer, _ := p.input.Line(ctx, Prompt{Text: "  trust it? [y]es / [n]o: ", Color: yellow, Fresh: true})
+	answer, _ := p.input.Line(ctx, Prompt{Text: "Trust it? [y]es  [n]o ", Color: yellow, Fresh: true, Keys: "yn"})
 	answer = strings.ToLower(strings.TrimSpace(answer))
 	return ctx.Err() == nil && (answer == "y" || answer == "yes")
 }
@@ -294,8 +295,8 @@ func (p *Approver) ask(ctx context.Context, s *Screen, tool string) bool {
 	if p.trusts(tool) {
 		return true // another sub-agent got the answer "always" while this one waited
 	}
-	question := fmt.Sprintf("%s  allow? [y]es / [n]o / [a]lways allow %s: ", s.indent, tool)
-	answer, ok := p.input.Line(ctx, Prompt{Text: question, Color: yellow, Fresh: true})
+	question := fmt.Sprintf("%s     Allow? [y]es  [n]o  [a]lways allow %s ", s.indent, tool)
+	answer, ok := p.input.Line(ctx, Prompt{Text: question, Color: yellow, Fresh: true, Keys: "yna", Erase: true})
 	if !ok {
 		return false
 	}

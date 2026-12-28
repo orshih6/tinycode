@@ -5,14 +5,17 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
 	previewLines = 3
 	previewWidth = 100
+	margin       = "     " // for everything below a tool call
 
 	reset  = "\x1b[0m"
 	bold   = "\x1b[1m"
@@ -23,12 +26,15 @@ const (
 	you    = "\x1b[1;36m" // what the user types: bold light blue
 )
 
+var colors = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+
 // Screen decides how things look. Nothing here changes what the model sees.
 //
 //	what you type   light blue
 //	the answer      normal
-//	tool calls      a green dot and a bold name (red if it failed)
+//	tool calls      a green dot and a bold name
 //	results, notes  grey
+//	problems        red
 type Screen struct {
 	mu       *sync.Mutex // sub-agents can print at the same time; shared by all their screens
 	w        io.Writer
@@ -38,6 +44,7 @@ type Screen struct {
 	parallel bool   // others print too, so "thinking…" could not be removed again
 	waiting  bool
 	writing  bool
+	markdown *Markdown // draws the answer; nil if there are no colors
 }
 
 func newScreen(w io.Writer, color bool) *Screen {
@@ -57,25 +64,47 @@ func (s *Screen) style(code, text string) string {
 	return code + text + reset
 }
 
-// block prints text with the first line after head and the others below it.
-func (s *Screen) block(head, code, text string) {
+// block prints text with the first row after head, and the others after rest.
+// A line that is too long goes on below, in the same column.
+func (s *Screen) block(head, rest, code, text string) {
 	s.stopWaiting()
 	for _, line := range strings.Split(printable(text), "\n") {
-		fmt.Fprintln(s.w, s.style(dim, s.indent)+head+s.style(lineColor(code, line), line))
-		head = strings.Repeat(" ", 4)
+		color := code
+		if code == "diff" {
+			color = diffColor(line)
+		}
+		for _, row := range s.rows(line, head, rest) {
+			fmt.Fprintln(s.w, s.style(dim, s.indent)+head+s.style(color, row))
+			head = rest
+		}
 	}
 }
 
-// lineColor makes removed lines red and added lines green.
-func lineColor(code, line string) string {
-	switch {
-	case code != "diff":
-		return code
-	case strings.HasPrefix(line, "- "):
-		return red
-	default:
-		return green
+// rows cuts a line into parts that fit after head, or after rest. It cuts at a
+// space if it can, and leaves nothing out.
+func (s *Screen) rows(line, head, rest string) []string {
+	room := s.width() - utf8.RuneCountInString(s.indent)
+	if !s.color || room < 40 {
+		return []string{line}
 	}
+	line = strings.ReplaceAll(line, "\t", "    ")
+	var rows []string
+	for {
+		row := cutWidth(line, room-utf8.RuneCountInString(colors.ReplaceAllString(head, "")))
+		if space := strings.LastIndex(row, " "); len(row) < len(line) && space > len(row)/2 {
+			row = row[:space+1]
+		}
+		rows = append(rows, row)
+		if line = line[len(row):]; line == "" {
+			return rows
+		}
+		head = rest
+	}
+}
+
+func (s *Screen) width() int {
+	_, width := terminalSize()
+	return width
 }
 
 // Text prints a piece of the model's answer while it is being written.
@@ -88,8 +117,15 @@ func (s *Screen) Text(piece string) {
 	if !s.writing {
 		s.writing = true
 		fmt.Fprintln(s.w)
+		if s.color {
+			s.markdown = &Markdown{w: s.w, width: min(s.width(), maxWidth)}
+		}
 	}
-	fmt.Fprint(s.w, printable(piece))
+	if s.color {
+		s.markdown.Write(printable(piece))
+	} else {
+		fmt.Fprint(s.w, printable(piece)) // for a file or a script: exactly what the model wrote
+	}
 }
 
 // EndText finishes the line after the last piece.
@@ -98,7 +134,11 @@ func (s *Screen) EndText() {
 	s.stopWaiting()
 	if s.writing {
 		s.writing = false
-		fmt.Fprintln(s.w)
+		if s.color {
+			s.markdown.Close()
+		} else {
+			fmt.Fprintln(s.w)
+		}
 	}
 }
 
@@ -109,49 +149,58 @@ func (s *Screen) Tool(t Tool, args Args, ask func() bool) bool {
 	defer s.lock()()
 	all := ask != nil
 	s.stopWaiting()
-	title := printable(t.Title(args))
-	short := oneLine(title, previewWidth)
+	title := withoutCd(t.Title(args))
+	if !all {
+		title = oneLine(title, min(previewWidth, max(20, s.width()-len(s.indent+t.Name)-6)))
+	}
 	fmt.Fprintln(s.w)
-	fmt.Fprintln(s.w, s.style(dim, s.indent)+s.style(green, "●")+" "+s.style(bold, t.Name)+" "+short)
-	switch {
-	case t.Detail != nil && all:
-		s.block("    ", "diff", t.detail(args))
-	case t.Detail != nil:
-		s.block("    ", "diff", collapse(t.detail(args), ""))
-	case all && short != title:
-		s.block("    ", "", title)
+	s.block(s.style(green, "●")+" "+s.style(bold, t.Name)+" ", margin, "", title)
+	if t.Detail != nil {
+		detail := t.detail(args)
+		if !all {
+			detail = collapse(detail, "")
+		}
+		s.block(margin, margin, "diff", detail)
 	}
 	return ask == nil || ask()
 }
 
 // Result prints a short view of what a tool returned. /expand shows all of it.
-func (s *Screen) Result(run ToolRun, summary string, number int, failed bool) {
+func (s *Screen) Result(run ToolRun, summary string, number int, err error) {
 	defer s.lock()()
-	code, text := dim, summary
-	if failed {
-		code = red
+	text, problem := summary, ""
+	if err != nil {
+		problem = "\nerror: " + err.Error()
 	}
 	if text == "" {
 		note := ""
 		if !s.quiet {
 			note = fmt.Sprintf("/expand %d", number)
 		}
-		if text = strings.Trim(run.Output, "\n"); text == "" {
+		text = strings.Trim(strings.TrimSuffix(run.Output, problem), "\n")
+		if text == "" && problem == "" {
 			text = "(no output)"
 		}
 		text = collapse(text, note)
 	}
-	s.block("  "+s.style(dim, "⎿")+" ", code, text)
+	head := "  " + s.style(dim, "└") + "  "
+	if text != "" {
+		s.block(head, margin, dim, text)
+		head = margin
+	}
+	if problem != "" { // never hidden behind a long output
+		s.block(head, margin, red, collapse(strings.TrimSpace(problem), ""))
+	}
 }
 
 // Note prints a line from tinycode itself.
-func (s *Screen) Note(text string) { defer s.lock()(); s.block("  ", dim, text) }
+func (s *Screen) Note(text string) { defer s.lock()(); s.block("  ", "  ", dim, text) }
 
 // Print prints normal text.
-func (s *Screen) Print(text string) { defer s.lock()(); s.block("", "", text) }
+func (s *Screen) Print(text string) { defer s.lock()(); s.block("", "", "", text) }
 
 // Error prints a problem.
-func (s *Screen) Error(err error) { defer s.lock()(); s.block("", red, "error: "+err.Error()) }
+func (s *Screen) Error(err error) { defer s.lock()(); s.block("", "", red, "error: "+err.Error()) }
 
 // API prints the text of a request or a response, for /show.
 func (s *Screen) API(text string) {
@@ -186,6 +235,16 @@ func (s *Screen) Inside() *Screen {
 // The number at the start of each line shows which call it belongs to.
 func (s *Screen) Numbered(n int) *Screen {
 	return &Screen{mu: s.mu, w: s.w, color: s.color, parallel: true, indent: fmt.Sprintf("%s%d ", s.indent, n), quiet: s.quiet}
+}
+
+// withoutCd hides "cd PROJECT &&" before a command. Models like to write it, but
+// the command starts in that folder anyway.
+func withoutCd(command string) string {
+	wd, err := os.Getwd()
+	if err != nil {
+		return command
+	}
+	return strings.TrimPrefix(command, "cd "+wd+" && ")
 }
 
 // ToolRun is a finished tool call, kept so that /expand can show it in full.

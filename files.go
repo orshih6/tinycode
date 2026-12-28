@@ -87,7 +87,7 @@ func (a *Agent) attach(ctx context.Context, prompt string) error {
 		return nil
 	}
 	a.addWithImages(strings.TrimSpace("I attach " + strings.Join(names, ", ") + " for my next request.\n\n" + text.String()))
-	a.screen.Note("[attached " + strings.Join(names, ", ") + "]")
+	a.screen.Note("attached " + strings.Join(names, ", "))
 	return nil
 }
 

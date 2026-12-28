@@ -127,7 +127,7 @@ func (a *Agent) runTool(ctx context.Context, screen *Screen, call ToolCall) stri
 	a.runs = append(a.runs, run)
 	number := len(a.runs)
 	a.mu.Unlock()
-	screen.Result(run, summary, number, err != nil)
+	screen.Result(run, summary, number, err)
 	return run.Output
 }
 

@@ -158,7 +158,7 @@ On the screen each line starts with the number of its helper, because their line
 3   │ ● read go.mod
 1   │ ● read main.go
 2   │ ● read CHANGELOG.md
-3   ⎿ `go.mod` in the working directory declares Go version 1.27
+3   └ `go.mod` in the working directory declares Go version 1.27
 1   │ ● bash go vet ./...
 ```
 

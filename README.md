@@ -94,13 +94,13 @@ Each kind of text has its own color, and long results are shortened:
 > run the tests                      what you type: light blue
 
 ● bash go test -v ./...              a tool call: green dot, bold name
-  ⎿ === RUN   TestSum                its result: grey
-    --- PASS: TestSum (0.00s)
-    PASS
-    … +1 line · /expand 1
+  └  === RUN   TestSum               its result: grey; problems are red
+     --- PASS: TestSum (0.00s)
+     PASS
+     … +1 line · /expand 1
 ```
 
-This changes only your screen; the model always gets the full result. When tinycode asks for permission, it shows the whole command or change.
+This changes only your screen; the model always gets the full result. When tinycode asks for permission, it shows the whole command or change (only a needless `cd` to the project folder at the start is left out). Press `y`, `n` or `a` (always).
 
 Type `/` to see the commands. The list gets shorter while you type:
 

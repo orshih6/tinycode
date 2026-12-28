@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/signal"
 	"slices"
@@ -38,7 +39,8 @@ func (c *Chat) plan(task string) error {
 	err := a.askWith("/plan "+task, planPrompt+task)
 	for err == nil {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-		answer, ok := c.input.Line(ctx, Prompt{Text: "\n  do this plan? [y]es / [n]o / or type what to change: ", Color: yellow, Fresh: true})
+		fmt.Fprintln(a.screen.w)
+		answer, ok := c.input.Line(ctx, Prompt{Text: "Do this plan? yes / no / or type what to change: ", Color: yellow, Fresh: true})
 		stop()
 		answer = strings.TrimSpace(answer)
 		switch strings.ToLower(answer) {
@@ -47,7 +49,7 @@ func (c *Chat) plan(task string) error {
 			return a.askWith("do the plan", "Your plan is good. Do it now. You can change files again.")
 		case "", "n", "no":
 			a.add(Message{Role: "user", Content: "I do not want this plan. Do not do it."})
-			a.screen.Note("[the plan was not done]")
+			a.screen.Note("the plan was not done")
 			return a.save()
 		}
 		if !ok {

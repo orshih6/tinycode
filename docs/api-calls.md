@@ -207,7 +207,7 @@ for step := 0; step < a.settings.MaxSteps; step++ {
 Providers are often busy for a few seconds. One such moment should not stop a task of 40 steps. So [retry.go](../retry.go) tries again, after 2, 5 and 15 seconds:
 
 ```text
-  [OpenRouter: 429 Too Many Requests: slow down; trying again in 2s]
+  OpenRouter: 429 Too Many Requests: slow down; trying again in 2s
 ```
 
 | Problem | Try again? |
