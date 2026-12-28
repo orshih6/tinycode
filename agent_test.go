@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -176,5 +178,19 @@ func TestShowPrintsTheAPICalls(t *testing.T) {
 	}
 	if strings.Contains(shown.String(), "top-secret") {
 		t.Error("the key is shown")
+	}
+}
+
+func TestStoppedWorkIsMarked(t *testing.T) {
+	a, sent := newTestAgent(t, true, callAnswer("bash", map[string]string{"command": "kill -INT $PPID; sleep 5"}), doneAnswer)
+	if err := a.ask("long work"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+	if err := a.ask("something else"); err != nil {
+		t.Fatal(err)
+	}
+	last := (*sent)[1]
+	if i := strings.Index(last, "I stopped you here"); i < strings.Index(last, "call_1") || i > strings.Index(last, "something else") {
+		t.Errorf("the note is missing or in the wrong place:\n%s", last)
 	}
 }

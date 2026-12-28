@@ -22,6 +22,9 @@ const help = `/show         show or hide the text of every API call
 /exit         quit
 Ctrl-C        stop the current turn`
 
+// Without this note the model goes on with the stopped work in the next turn.
+const stoppedNote = "[I stopped you here. Do not go on with this unless I ask.]"
+
 // Chat reads what the user types and gives it to the agent.
 type Chat struct {
 	agent *Agent
@@ -112,7 +115,13 @@ func (a *Agent) newChat() error {
 }
 
 func (a *Agent) ask(prompt string) error {
-	return a.turn(func(ctx context.Context) error { return a.Run(ctx, prompt) })
+	return a.turn(func(ctx context.Context) error {
+		err := a.Run(ctx, prompt)
+		if ctx.Err() != nil {
+			a.add(Message{Role: "user", Content: stoppedNote})
+		}
+		return err
+	})
 }
 
 // turn runs one piece of work and saves the chat. Ctrl-C stops the work, not the program.
