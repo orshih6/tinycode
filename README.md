@@ -5,6 +5,8 @@
 A very small coding agent for the terminal, written to learn how an **agent harness** works.
 It is Go with only the standard library, and it uses any model on [OpenRouter](https://openrouter.ai) that supports tools.
 
+![tinycode runs a failing test, finds the bug, asks before it changes the file, and runs the test again](docs/demo.gif)
+
 ## What is a harness?
 
 A model can only write text. It cannot open a file, run a test or remember your last message.

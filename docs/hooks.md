@@ -73,11 +73,13 @@ flowchart LR
 
 Here `tools` means: run it only if one of these tools was used for this request, also by a helper. So a simple question does not start your tests. Add `bash` to the list if commands change your files too. Without `tools`, it runs after every answer.
 
-If the command fails, the model gets a message in this form, and the loop goes round again:
+From a real run. The user wanted only a better comment above `Sum`, and the model said that it was done. But the function had an old bug, so the test failed. The model gets this, and the loop goes round again:
 
 ```json
-{ "role": "user", "content": "You are not finished: a hook found a problem: --- FAIL: TestSum ..." }
+{ "role": "user", "content": "You are not finished: a hook found a problem: --- FAIL: TestSum (0.00s)\n    sum_test.go:7: got 5, want 6\nFAIL\nFAIL\tdemo\t0.618s\nFAIL" }
 ```
+
+It then fixed the bug too: `the loop now starts at i := 0`. This also shows the other side: the hook wins over what you asked for. If your tests already fail before the work starts, the model will try to fix them.
 
 - **At most 3 times** for one request. Then tinycode stops with an error. Without this limit, a test that nobody can fix would cost money until `maxSteps`.
 - **Not in plan mode**, because nothing has changed yet.

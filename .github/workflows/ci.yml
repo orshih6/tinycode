@@ -18,8 +18,8 @@ jobs:
         os: [ubuntu-latest, macos-latest] # the sandbox and the terminal code differ
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: false # there is no go.sum, because there are no dependencies

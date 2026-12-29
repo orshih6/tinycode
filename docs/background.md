@@ -48,10 +48,10 @@ Later, stop it. The model also sees what the server has written:
 
 ## When a job ends
 
-A test that runs for ten minutes ends while the model does something else. How does the model hear of it? Nobody can interrupt a model: it sees only the list, and only when we call it. So before every call the harness looks for jobs that have ended, and adds a message in this form:
+A test that runs for ten minutes ends while the model does something else. How does the model hear of it? Nobody can interrupt a model: it sees only the list, and only when we call it. So before every call the harness looks for jobs that have ended, and adds a message. From a real run:
 
 ```json
-{ "role": "user", "content": "[Message from the harness, not from the user: job 1 has ended (exit status 1): go test ./... The job tool shows its output.]" }
+{ "role": "user", "content": "[Message from the harness, not from the user: job 1 has ended (exit status 3): sleep 4; echo finished; exit 3. The job tool shows its output.]" }
 ```
 
 - **Why `user`?** The API has no role for "something happened". So the text itself says who wrote it.

@@ -125,6 +125,8 @@ Most providers do this by themselves. Anthropic does it only if you ask, because
 { "model": "anthropic/...", "cache_control": { "type": "ephemeral" }, "messages": ["..."] }
 ```
 
+In a real run of three calls with `anthropic/claude-haiku-5.5`, the third had 2,486 tokens, and 2,351 of them came from the cache.
+
 That is `cacheFor` in [model.go](../model.go). Some Qwen models need a mark inside a message instead; tinycode does not do that.
 
 There is one more reason not to touch old messages. Some models sign their reasoning together with everything before it, and refuse it if that has changed. So after a clean-up, `withoutReasoning` removes the reasoning from every message after the change.
