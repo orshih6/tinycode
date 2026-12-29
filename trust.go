@@ -41,6 +41,13 @@ func (s Settings) powers(now Settings) []string {
 			list = append(list, "run "+when+" "+tools+": "+hook.Command)
 		}
 	}
+	for _, hook := range s.Hooks.Stop {
+		when := "every answer"
+		if len(hook.Tools) > 0 {
+			when = "an answer that used " + strings.Join(hook.Tools, " or ")
+		}
+		list = append(list, "run after "+when+": "+hook.Command)
+	}
 	for name, server := range s.MCPServers {
 		command, _ := toJSON(server)
 		list = append(list, "start the MCP server "+name+": "+string(command))

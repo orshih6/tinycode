@@ -210,6 +210,7 @@ func allTools(a *Agent) []Tool {
 		},
 		jobTool(a),
 		fetchTool(),
+		webSearchTool(a),
 		lookTool(a),
 		agentTool(a),
 	)

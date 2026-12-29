@@ -103,7 +103,7 @@ func (a *Agent) compact(ctx context.Context, keep int) error {
 	// Copy the list, so that a failed call leaves the real one as it was.
 	request := append(append([]json.RawMessage{}, a.messages[:cut]...), question)
 	a.screen.Wait()
-	reply, err := a.model.Call(ctx, request, a.tools, nil)
+	reply, err := a.model.Call(ctx, request, a.settings.offered(a.tools), nil)
 	if err != nil {
 		return fmt.Errorf("compaction failed: %w", err)
 	}

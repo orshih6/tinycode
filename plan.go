@@ -19,7 +19,7 @@ Task: `
 
 // planTools are the tools that work in plan mode. bash is not one of them: nobody
 // can say for sure that a command only reads.
-var planTools = []string{"read", "search", "todo", "agent", "skill", "fetch", "look", "load_tools"}
+var planTools = []string{"read", "search", "todo", "agent", "skill", "fetch", "websearch", "look", "load_tools"}
 
 func (a *Agent) checkPlan(tool string) error {
 	if a.planning && !slices.Contains(planTools, tool) {

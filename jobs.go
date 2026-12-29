@@ -19,6 +19,7 @@ type Job struct {
 	output  *lastBytes
 	done    chan struct{}
 	err     error // set before done is closed
+	told    bool  // the model knows that it has ended
 }
 
 // Jobs are shared by the main agent and its sub-agents.
@@ -52,7 +53,42 @@ func (j *Jobs) start(command string, argv []string) (string, error) {
 	case <-job.done:
 	case <-time.After(time.Second):
 	}
-	return fmt.Sprintf("job %d %s", id, job), nil
+	return j.tell(id, job), nil
+}
+
+// tell returns the state of a job for the model.
+func (j *Jobs) tell(id int, job *Job) string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	job.told = job.ended() // before the text: if it ends right now, we say it twice, but never not at all
+	return fmt.Sprintf("job %d %s", id, job)
+}
+
+// news returns the jobs that have ended since the model last heard of them.
+func (j *Jobs) news() []string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	var list []string
+	for i, job := range j.list {
+		if job.told || !job.ended() {
+			continue
+		}
+		job.told = true
+		list = append(list, fmt.Sprintf("job %d %s: %s", i+1, job.state(), oneLine(job.command, 100)))
+	}
+	return list
+}
+
+// addJobNews tells the model about them. A model cannot be interrupted: the only
+// way to reach it is one more message in the list, before the next call.
+func (a *Agent) addJobNews() {
+	if a.parent != nil {
+		return // jobs are shared, and the main agent stays longer
+	}
+	for _, text := range a.jobs.news() {
+		a.screen.Note(text)
+		a.add(Message{Role: "user", Content: "[Message from the harness, not from the user: " + text + ". The job tool shows its output.]"})
+	}
 }
 
 // look returns the state and the output of a job, and stops it first if stop is true.
@@ -68,31 +104,39 @@ func (j *Jobs) look(id string, stop bool) (string, error) {
 	if stop {
 		job.stop()
 	}
-	return fmt.Sprintf("job %d %s", n, job), nil
+	return j.tell(n, job), nil
+}
+
+func (j *Job) ended() bool {
+	select {
+	case <-j.done:
+		return true
+	default:
+		return false
+	}
+}
+
+func (j *Job) state() string {
+	if !j.ended() {
+		return "is running"
+	}
+	if j.err != nil {
+		return "has ended (" + j.err.Error() + ")"
+	}
+	return "has ended"
 }
 
 func (j *Job) String() string {
-	state := "is running"
-	select {
-	case <-j.done:
-		state = "has ended"
-		if j.err != nil {
-			state += " (" + j.err.Error() + ")"
-		}
-	default:
-	}
 	output := j.output.String()
 	if output == "" {
 		output = "(no output yet)"
 	}
-	return state + "\n" + output
+	return j.state() + "\n" + output
 }
 
 func (j *Job) stop() {
-	select {
-	case <-j.done:
+	if j.ended() {
 		return // the process number may already belong to another program
-	default:
 	}
 	_ = syscall.Kill(-j.cmd.Process.Pid, syscall.SIGKILL) // the whole group
 	<-j.done

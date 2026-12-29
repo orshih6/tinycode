@@ -35,7 +35,7 @@ flowchart TD
     Tools --> Memory["memory.go"]
     Tools --> Skills["skills.go"]
     Tools --> MCP["mcp.go<br/>other programs"]
-    Loop -->|"before and after a tool"| Hooks["hooks.go<br/>your commands"]
+    Loop -->|"before and after a tool,<br/>and at the end"| Hooks["hooks.go<br/>your commands"]
     Memory -.->|"next chat"| Loop
     Chat --> Session["session.go<br/>saves the list"]
     Loop --> Screen["screen.go<br/>what you see"]
@@ -55,9 +55,10 @@ flowchart TD
 | Sub-agent | Uses another list, and adds only the answer to this one |
 | Skill | Adds instructions, only when they are needed |
 | MCP | Adds tools (next to the list, but sent and paid for with it) |
-| `fetch`, `look`, `@file` | Adds a page, a picture or a file |
+| `fetch`, `websearch`, `look`, `@file` | Adds a page, search results, a picture or a file |
+| Background command | Adds a message when it has ended |
 | Plan mode | Adds an error if the model tries to change something |
-| Hook | Adds an error or a warning to a result |
+| Hook | Adds an error or a warning to a result, or sends the model back to work |
 | Rewind | Cuts the end off |
 | Saved session | Writes the list to a file |
 

@@ -1,5 +1,7 @@
 # tinycode
 
+[![CI](https://github.com/orshih6/tinycode/actions/workflows/ci.yml/badge.svg)](https://github.com/orshih6/tinycode/actions/workflows/ci.yml)
+
 A very small coding agent for the terminal, written to learn how an **agent harness** works.
 It is Go with only the standard library, and it uses any model on [OpenRouter](https://openrouter.ai) that supports tools.
 
@@ -55,16 +57,16 @@ sequenceDiagram
 |---|---|---|---|
 | **Loop** | Calls the model until it stops asking for tools | [agent.go](agent.go) | [API calls](docs/api-calls.md) |
 | **Model** | One HTTP request; the answer comes in pieces; tries again if the provider is busy | [model.go](model.go), [stream.go](stream.go), [retry.go](retry.go), [models.go](models.go) | [Streaming](docs/streaming.md) |
-| **Tools** | `read`, `search`, `bash`, `write`, `edit`, `remember`, `todo`, `agent`, `skill`, `job`, `fetch`, `look` | [tools.go](tools.go), [search.go](search.go), [undo.go](undo.go), [rewind.go](rewind.go) | [Tools](docs/tools.md) |
+| **Tools** | `read`, `search`, `bash`, `write`, `edit`, `remember`, `todo`, `agent`, `skill`, `job`, `fetch`, `websearch`, `look` | [tools.go](tools.go), [search.go](search.go), [undo.go](undo.go), [rewind.go](rewind.go) | [Tools](docs/tools.md) |
 | **Context** | Keeps the message list small | [context.go](context.go) | [Context](docs/context.md) |
 | **Memory** | Facts and saved chats | [memory.go](memory.go), [session.go](session.go) | [Memory](docs/memory.md) |
 | **Sub-agents** | Helpers with their own message list, also several at the same time | [subagent.go](subagent.go) | [Sub-agents](docs/subagents.md) |
-| **Hooks** | Your commands, before and after a tool | [hooks.go](hooks.go) | [Hooks](docs/hooks.md) |
+| **Hooks** | Your commands, before and after a tool, and when the model says it has finished | [hooks.go](hooks.go) | [Hooks](docs/hooks.md) |
 | **Skills** | Instructions that are loaded only when needed | [skills.go](skills.go) | [Skills](docs/skills.md) |
 | **MCP** | Tools from other programs | [mcp.go](mcp.go) | [MCP](docs/mcp.md) |
 | **Plan mode** | It only reads until you say yes | [plan.go](plan.go) | [Plan mode](docs/plan.md) |
 | **Background** | Commands that do not end, for example a web server | [jobs.go](jobs.go) | [Background](docs/background.md) |
-| **Web, images, files** | Pages, pictures and `@file` | [fetch.go](fetch.go), [image.go](image.go), [files.go](files.go) | [Web and images](docs/web-and-images.md) |
+| **Web, images, files** | Pages, pictures and `@file` | [fetch.go](fetch.go), [websearch.go](websearch.go), [image.go](image.go), [files.go](files.go) | [Web and images](docs/web-and-images.md) |
 | **Sandbox, trust** | Limits for the agent, and for projects you download | [sandbox.go](sandbox.go), [trust.go](trust.go) | [Sandbox](docs/sandbox.md) |
 | **Chat** | Commands, and the question before a tool runs | [chat.go](chat.go), [screen.go](screen.go), [input.go](input.go) | [Typing](docs/typing.md) |
 | **Settings** | Your choices, read once at the start | [settings.go](settings.go) | below |
@@ -158,7 +160,8 @@ Each step wins over the one before it. Lists, for example `allow` and `hooks`, a
   },
   "sandbox": { "enabled": true },
   "hooks": {
-    "after": [{ "tools": ["write", "edit"], "command": "case \"$TOOL_PATH\" in *.go) gofmt -w \"$TOOL_PATH\";; esac" }]
+    "after": [{ "tools": ["write", "edit"], "command": "case \"$TOOL_PATH\" in *.go) gofmt -w \"$TOOL_PATH\";; esac" }],
+    "stop": [{ "tools": ["write", "edit"], "command": "go test ./... 2>&1" }]
   },
   "mcpServers": {
     "time": { "command": "uvx", "args": ["mcp-server-time"] }
@@ -169,7 +172,7 @@ Each step wins over the one before it. Lists, for example `allow` and `hooks`, a
 - **`maxCost`** stops the loop when the chat has cost that many dollars, for example `0.5`. The last call can go a little over it, and an answer that you stop with Ctrl-C is not counted, because the price comes at its end. No limit if you leave it out.
 - **`clearAt`** and **`compactAt`** are sizes in tokens; see [Context](docs/context.md).
 - **`apiKeyHelper`** is a command that prints your key, so the key is not in this file. `OPENROUTER_API_KEY` wins if it is set.
-- **`allow`** runs without asking, **`deny`** never runs, and everything else asks you. `deny` wins, even over `-yolo`.
+- **`allow`** runs without asking, **`deny`** never runs (the model does not even see a tool you deny), and everything else asks you. `deny` wins, even over `-yolo`.
 - A rule is a tool name (`edit`) or one exact command (`bash(go test ./...)`). Denying one command is not real protection, because the model can write it another way; deny `bash` itself for that.
 - **`sandbox`**, **`hooks`** and **`mcpServers`** have their own pages: [Sandbox](docs/sandbox.md), [Hooks](docs/hooks.md), [MCP](docs/mcp.md).
 - If a project's file can run something on your computer, tinycode shows it and asks if you [trust](docs/sandbox.md#trust) it.

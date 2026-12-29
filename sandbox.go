@@ -240,7 +240,7 @@ func (s Sandbox) check(tool string, args Args) error {
 		if insideWorkdir(path) {
 			return nil
 		}
-	case "fetch":
+	case "fetch", "websearch":
 		if !s.Network {
 			return errors.New("the sandbox has no network")
 		}

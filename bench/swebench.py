@@ -7,7 +7,13 @@ works in the task's own container and sees only the bug report. The tests that d
 added later, by the official grader.
 
 The container can reach only the model's API. With the whole internet open, the agent
-finds the real fix on GitHub and copies it.
+finds the real fix on GitHub and copies it. For the same reason the websearch tool is
+off: the search runs at OpenRouter, so a closed network does not stop it.
+
+    ... --tasks 50 --without search todo
+
+also runs every task without the tool "search", and again without "todo", to see whether
+they help. The results are saved after every run; the same command goes on where it stopped.
 """
 import argparse, json, os, pathlib, random, re, shutil, subprocess, sys, time
 
@@ -56,7 +62,7 @@ def run(*args, **options):
     return subprocess.run(args, text=True, capture_output=True, errors="replace", **options)
 
 
-def solve(task, binary, model, limit, log):
+def solve(task, binary, model, limit, log, deny):
     """Let tinycode work on one task. Returns its changes as a patch, and what it cost."""
     box = "tinycode-" + task["instance_id"]
     clean_up(box)
@@ -68,7 +74,8 @@ def solve(task, binary, model, limit, log):
         run("docker", "run", "-d", "--platform", "linux/amd64", "--name", box, "--network", NETWORK,
             task["image"], "sleep", "infinity", check=True)
         check_network(box)
-        settings = {"model": model, "maxSteps": 150, "maxCost": limit}
+        settings = {"model": model, "maxSteps": 150, "maxCost": limit,
+                    "permissions": {"deny": ["websearch", *deny]}}
         setup = "mkdir -p /root/.tinycode && cat > /root/.tinycode/settings.json"
         run("docker", "exec", "-i", box, "sh", "-c", setup, input=json.dumps(settings), check=True)
         run("docker", "cp", str(binary), box + ":/usr/local/bin/tinycode", check=True)
@@ -157,6 +164,7 @@ def main():
     p.add_argument("--budget", type=float, default=1, help="dollars for the whole run")
     p.add_argument("--model", default="deepseek/deepseek-v4.1-flash-1214")
     p.add_argument("--out", type=pathlib.Path, default=pathlib.Path("bench/results"))
+    p.add_argument("--without", nargs="*", default=[], metavar="TOOL", help="run every task again without this tool")
     p.add_argument("--keep-images", action="store_true")
     o = p.parse_args()
 
@@ -170,30 +178,57 @@ def main():
     random.seed(o.seed)
     names = o.only or random.sample(sorted(tasks), o.tasks)
 
-    spent, results = 0.0, {}
+    # A run without a tool has its own folder, because the grader names its files after the task.
+    variants = {"all tools": out, **{"without " + tool: out / ("without-" + tool) for tool in o.without}}
+    results = {}
+    for variant, folder in variants.items():
+        folder.mkdir(exist_ok=True)
+        saved = folder / "results.json"
+        results[variant] = json.loads(saved.read_text()) if saved.exists() else {}
+        for r in results[variant].values():
+            if r.get("model", o.model) != o.model:
+                sys.exit(f"{saved} is from another model; use another --out")
+
+    spent = sum(r["cost"] for runs in results.values() for r in runs.values())
     for name in names:
+        todo = [v for v in variants if name not in results[v]]
+        if not todo:
+            continue
         if spent >= o.budget:
             print("the budget is used up")
             break
         if shutil.disk_usage(out).free < 8e9:
             print("less than 8 GB of disk space is left")
             break
-        task, start = tasks[name], time.time()
+        task = tasks[name]
         run("docker", "pull", "-q", "--platform", "linux/amd64", task["image"], check=True)
         try:
-            patch, cost, calls = solve(task, binary, o.model, o.budget - spent, out / (name + ".log"))
-            spent += cost
-            (out / (name + ".patch")).write_text(patch)
-            result, broken = judge(name, patch, out)
+            for variant in todo:
+                if spent >= o.budget:
+                    break
+                folder, start = variants[variant], time.time()
+                deny = [variant.removeprefix("without ")] if variant.startswith("without ") else []
+                patch, cost, calls = solve(task, binary, o.model, o.budget - spent, folder / (name + ".log"), deny)
+                spent += cost
+                (folder / (name + ".patch")).write_text(patch)
+                result, broken = judge(name, patch, folder)
+                results[variant][name] = {"result": result, "broken_tests": broken, "cost": cost, "tool_calls": calls,
+                                          "seconds": round(time.time() - start), "model": o.model}
+                (folder / "results.json").write_text(json.dumps(results[variant], indent=2))
+                print(f"{name:32} {variant:16} {result:28} ${cost:.4f}  {calls} tool calls", flush=True)
         finally:
             if not o.keep_images:
                 run("docker", "rmi", "-f", task["image"])
-        results[name] = {"result": result, "broken_tests": broken, "cost": cost, "tool_calls": calls, "seconds": round(time.time() - start)}
-        (out / "results.json").write_text(json.dumps(results, indent=2))
-        print(f"{name:32} {result:28} ${cost:.4f}  {calls} tool calls  {results[name]['seconds']}s", flush=True)
-    official = sum(r["result"] == "solved" for r in results.values())
-    real = sum(r["result"].startswith("solved") for r in results.values())
-    print(f"\n{official} of {len(results)} solved by the official rules, {real} without broken tests, ${spent:.4f} in total")
+
+    # Compare only the tasks that every variant has done.
+    done = [name for name in names if all(name in runs for runs in results.values())]
+    print(f"\n{len(done)} tasks, ${spent:.4f} in total")
+    for variant, runs in results.items():
+        runs = [runs[name] for name in done]
+        official = sum(r["result"] == "solved" for r in runs)
+        real = sum(r["result"].startswith("solved") for r in runs)
+        print(f"{variant:16} {official} solved by the official rules, {real} without broken tests, "
+              f"${sum(r['cost'] for r in runs):.4f}, {sum(r['tool_calls'] for r in runs)} tool calls")
 
 
 main()

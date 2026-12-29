@@ -32,10 +32,11 @@ type Agent struct {
 	answer  string   // the last text from the model
 	images  []string // for the next message, see image.go
 
-	mu      sync.Mutex   // for runs and changes: sub-agents work at the same time
+	mu      sync.Mutex   // for runs, changes and used: sub-agents work at the same time
 	runs    []ToolRun    // finished tool calls, for /expand
 	changes []Change     // file changes, for /undo
 	points  []Checkpoint // one for each request, for /rewind
+	used    []string     // tools that ran for this request, for the stop hooks
 	session string       // the file this chat is saved in
 	title   string       // its name in /sessions: the first request
 }
@@ -43,10 +44,12 @@ type Agent struct {
 // Run is the agent loop. Everything else in this program supports it.
 func (a *Agent) Run(ctx context.Context, prompt string) error {
 	a.request = prompt
+	a.used = nil
 	if a.title == "" {
 		a.title = oneLine(prompt, 60)
 	}
 	a.add(Message{Role: "user", Content: prompt})
+	checks := 0 // how often a stop hook has sent the model back to work
 
 	// THE LOOP. MaxSteps stops a model that never finishes.
 	for step := 0; step < a.settings.MaxSteps; step++ {
@@ -54,7 +57,9 @@ func (a *Agent) Run(ctx context.Context, prompt string) error {
 			return fmt.Errorf("stopped: this chat has cost $%.4f and maxCost is $%.2f", a.model.Meter.Cost(), a.settings.MaxCost)
 		}
 
-		// 0. Make the list shorter if it has become too long.
+		// 0. Say which background commands have ended, and make the list shorter
+		//    if it has become too long.
+		a.addJobNews()
 		if err := a.shrink(ctx); err != nil {
 			return err
 		}
@@ -62,7 +67,7 @@ func (a *Agent) Run(ctx context.Context, prompt string) error {
 		// 1. Send all messages and the tool list to the model.
 		//    Its text goes to the screen while it is still being written.
 		a.screen.Wait()
-		reply, err := a.model.Call(ctx, a.messages, a.tools, a.screen.Text)
+		reply, err := a.model.Call(ctx, a.messages, a.settings.offered(a.tools), a.screen.Text)
 		a.screen.EndText()
 		if err != nil {
 			return err
@@ -70,12 +75,26 @@ func (a *Agent) Run(ctx context.Context, prompt string) error {
 		a.messages = append(a.messages, reply.Raw)
 		a.answer = reply.Content
 
-		// 2. No tool call means that the model has finished.
+		// 2. No tool call means that the model has finished, or thinks so:
+		//    your stop hooks can check its work and send it back.
 		if len(reply.ToolCalls) == 0 {
 			if reply.FinishReason != "stop" {
 				return fmt.Errorf("the model stopped early: %s", reply.FinishReason)
 			}
-			return nil
+			problems := a.stopHooks(ctx)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if problems == "" {
+				return nil
+			}
+			if checks == maxChecks {
+				return fmt.Errorf("the model says it has finished, but after %d tries %s", maxChecks, problems)
+			}
+			checks++
+			a.screen.Note(collapse(problems, ""))
+			a.add(Message{Role: "user", Content: "You are not finished: " + problems})
+			continue
 		}
 
 		// 3. Run each tool and add its result, then go round again.
@@ -175,6 +194,7 @@ func (a *Agent) tryTool(ctx context.Context, screen *Screen, run *ToolRun, argum
 		return "", errors.New("the user did not allow this")
 	}
 
+	a.note(tool.Name)
 	run.Output, err = tool.Run(withScreen(ctx, screen), args)
 	if err != nil {
 		return "", err

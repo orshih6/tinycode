@@ -119,6 +119,14 @@ A provider keeps the start of your last request for a short time, and charges le
 
 So the rule is: **only add at the end, and when you must clean up, clean up a lot at once.** This is also why tinycode sends the tools in the same order every time, and has no clock in the system prompt.
 
+Most providers do this by themselves. Anthropic does it only if you ask, because there the first writing costs 25% more (reading later costs 90% less). So for its models, tinycode adds one line to every request:
+
+```json
+{ "model": "anthropic/...", "cache_control": { "type": "ephemeral" }, "messages": ["..."] }
+```
+
+That is `cacheFor` in [model.go](../model.go). Some Qwen models need a mark inside a message instead; tinycode does not do that.
+
 There is one more reason not to touch old messages. Some models sign their reasoning together with everything before it, and refuse it if that has changed. So after a clean-up, `withoutReasoning` removes the reasoning from every message after the change.
 
 ## Where it is in the code

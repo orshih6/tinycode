@@ -31,6 +31,50 @@ The sentence helps a little. These help more:
 
 With `-yolo` nobody asks. This is why `-yolo` and web pages are a bad pair without the [sandbox](sandbox.md).
 
+## Finding a page: `websearch`
+
+`fetch` needs an address. To *find* one, somebody must have read the whole web before, and that is a search engine. No small program can be one, so tinycode uses [the one of OpenRouter](https://openrouter.ai/docs/guides/features/server-tools/web-search), with the key you already have.
+
+It is a **server tool**: the model calls it, but it runs at OpenRouter, not on your computer. There were two ways to add it:
+
+| | Put it into our own tool list | A second, small API call |
+|---|---|---|
+| Code | One line | One file |
+| Does it ask you first? | **No**: the search is over before we get the answer | Yes, like every tool |
+| Hooks, `deny`, the sandbox | Do not see it | Work |
+| All the text of the pages | Paid by the big list | Stays in the small call |
+
+tinycode does the second:
+
+```mermaid
+sequenceDiagram
+    participant M as Model
+    participant H as Harness
+    participant O as OpenRouter
+    M->>H: websearch "newest go version"
+    H->>H: ask you
+    H->>O: new list: only the question + the search tool
+    O->>O: search, read, write a short answer
+    O-->>H: facts + addresses of the pages
+    H-->>M: tool result
+    M->>H: fetch one of the pages, if needed
+```
+
+The second call has this form:
+
+```json
+{
+  "model": "deepseek/deepseek-v4.1-flash-1214",
+  "messages": [{ "role": "user", "content": "Search the web for the text below... Search for: newest go version" }],
+  "tools": [{ "type": "openrouter:web_search", "parameters": { "engine": "parallel", "mode": "fast", "max_results": 5 } }]
+}
+```
+
+- **It costs money:** $0.001 for a search (December 2026), and the tokens of the small call.
+- **No pages, no answer.** If the reply names no pages, the model did not search and wrote what it remembers. Then the result is an error.
+- **The query leaves your computer.** It goes to OpenRouter and to the search engine, so read it before you say yes.
+- To turn it off, put `"websearch"` in `deny`.
+
 ## Images: `look`
 
 Models that can see get a picture as text too: its bytes, written as letters (**base64**). In a real run the model looked at a small picture:
@@ -72,6 +116,7 @@ The file goes into the list together with your request, so the model does not ne
 | | |
 |---|---|
 | `fetch`, `pageText` | [fetch.go](../fetch.go) |
+| `webSearch` | [websearch.go](../websearch.go) |
 | `addImage`, `addWithImages`, `withoutImages` | [image.go](../image.go) |
 | `projectFiles`, `attach` | [files.go](../files.go) |
 

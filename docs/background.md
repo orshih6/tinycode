@@ -45,7 +45,19 @@ Later, stop it. The model also sees what the server has written:
 - **Wait one second.** Many commands fail at once, for example because the port is in use. Then the model sees the error immediately, not five steps later.
 - **Keep only the end** of the output, 10 KB. A server can write for hours.
 - **Stop everything at the end.** When you quit tinycode, or close the window, its background commands stop too. Ctrl-C stops only the current turn, not them.
-- **The model must ask.** Nothing tells it that a job has ended; it looks with the `job` tool. Bigger agents send a message when a job ends.
+
+## When a job ends
+
+A test that runs for ten minutes ends while the model does something else. How does the model hear of it? Nobody can interrupt a model: it sees only the list, and only when we call it. So before every call the harness looks for jobs that have ended, and adds a message in this form:
+
+```json
+{ "role": "user", "content": "[Message from the harness, not from the user: job 1 has ended (exit status 1): go test ./... The job tool shows its output.]" }
+```
+
+- **Why `user`?** The API has no role for "something happened". So the text itself says who wrote it.
+- **Only once**, and not if the model has already seen the end in a result.
+- **Without the output.** The model gets it with the `job` tool, if it needs it.
+- **It does not wake the model up.** If a job ends while tinycode waits for you, the model hears of it together with your next request.
 
 You can look too: type `/jobs`.
 
@@ -53,6 +65,6 @@ You can look too: type `/jobs`.
 
 ## The code
 
-[jobs.go](../jobs.go). `start` runs the command and `look` returns its state. A command can start other programs, so all of them get one **process group**, and `stop` ends the whole group.
+[jobs.go](../jobs.go). `start` runs the command, `look` returns its state, and `addJobNews` tells the model what has ended. A command can start other programs, so all of them get one **process group**, and `stop` ends the whole group.
 
 Next: [Web pages and images](web-and-images.md)

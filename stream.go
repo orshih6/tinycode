@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 )
 
@@ -36,6 +37,9 @@ type piece struct {
 				Index int `json:"index"` // which call this piece belongs to
 				ToolCall
 			} `json:"tool_calls"`
+			Annotations []struct {
+				Source Source `json:"url_citation"`
+			} `json:"annotations"`
 		} `json:"delta"`
 	} `json:"choices"`
 	Usage *Usage `json:"usage"`
@@ -90,6 +94,11 @@ func readStream(body io.Reader, onText func(string)) (*Reply, Usage, error) {
 				reasoning.WriteString(choice.Delta.Reasoning)
 				for _, detail := range choice.Delta.ReasoningDetails {
 					message.ReasoningDetails = joinReasoning(message.ReasoningDetails, detail)
+				}
+				for _, note := range choice.Delta.Annotations {
+					if note.Source.URL != "" && !slices.Contains(reply.Sources, note.Source) {
+						reply.Sources = append(reply.Sources, note.Source)
+					}
 				}
 				for _, part := range choice.Delta.ToolCalls {
 					if part.Index < 0 || part.Index > len(message.ToolCalls) {

@@ -249,7 +249,7 @@ func TestProjectSettingsNeedTrust(t *testing.T) {
 func TestEverythingThatRunsNeedsTrust(t *testing.T) {
 	for _, text := range []string{
 		`{"apiKeyHelper":"x"}`, `{"permissions":{"allow":["x"]}}`, `{"sandbox":{"network":true}}`,
-		`{"model":"x"}`, `{"maxCost":2}`, `{"hooks":{"before":[{"command":"x"}]}}`, `{"mcpServers":{"x":{"command":"x"}}}`,
+		`{"model":"x"}`, `{"maxCost":2}`, `{"hooks":{"before":[{"command":"x"}]}}`, `{"hooks":{"stop":[{"command":"x"}]}}`, `{"mcpServers":{"x":{"command":"x"}}}`,
 	} {
 		path := filepath.Join(t.TempDir(), "s.json")
 		put(t, path, text)

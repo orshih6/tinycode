@@ -30,6 +30,7 @@ Every way ends in the same place: **the model always gets a result, also when it
 | `bash` | Runs a command, also in the [background](background.md) | Yes |
 | `job` | Shows or stops a command in the background | No |
 | `fetch` | Reads a [web page](web-and-images.md) | Yes |
+| `websearch` | [Searches the web](web-and-images.md) | Yes |
 | `look` | Looks at an [image](web-and-images.md) | Only outside the project |
 | `write`, `edit` | Create or change a file | Yes |
 | `remember` | Saves a fact, see [Memory](memory.md) | Yes |

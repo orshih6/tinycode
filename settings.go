@@ -87,6 +87,7 @@ func (s *Settings) apply(top Settings) {
 	s.Permissions.Deny = append(s.Permissions.Deny, top.Permissions.Deny...)
 	s.Hooks.Before = append(s.Hooks.Before, top.Hooks.Before...)
 	s.Hooks.After = append(s.Hooks.After, top.Hooks.After...)
+	s.Hooks.Stop = append(s.Hooks.Stop, top.Hooks.Stop...)
 	s.Sandbox.Enabled = s.Sandbox.Enabled || top.Sandbox.Enabled // a project can turn it on, but not off
 	s.Sandbox.Network = s.Sandbox.Network || top.Sandbox.Network
 	for name, server := range top.MCPServers {
@@ -144,6 +145,18 @@ func (s Settings) allows(tool, command string) bool {
 }
 func (s Settings) denies(tool, command string) bool {
 	return matches(s.Permissions.Deny, tool, command)
+}
+
+// offered leaves out the tools that never run. The model would only try them in
+// vain, and their descriptions cost tokens in every call.
+func (s Settings) offered(tools []Tool) []Tool {
+	var list []Tool
+	for _, t := range tools {
+		if !slices.Contains(s.Permissions.Deny, t.Name) {
+			list = append(list, t)
+		}
+	}
+	return list
 }
 
 // matches compares whole commands only. A rule for the start of a command would

@@ -65,6 +65,22 @@ type Request struct {
 	Stream   bool              `json:"stream"`
 	Messages []json.RawMessage `json:"messages"`
 	Tools    any               `json:"tools"`
+
+	CacheControl *CacheControl `json:"cache_control,omitempty"`
+}
+
+// CacheControl asks the provider to keep the start of the list for a few minutes.
+// Most providers do that by themselves. Anthropic does it only if you ask, because
+// writing to its cache costs 25% more; reading from it costs 90% less.
+type CacheControl struct {
+	Type string `json:"type"`
+}
+
+func cacheFor(model string) *CacheControl {
+	if strings.HasPrefix(strings.TrimPrefix(model, "~"), "anthropic/") {
+		return &CacheControl{Type: "ephemeral"}
+	}
+	return nil
 }
 
 // Message is a message that the harness writes. Role is "system", "user" or "tool".
@@ -81,6 +97,7 @@ type Reply struct {
 	FinishReason string
 	Raw          json.RawMessage // the whole message, sent back unchanged next time
 	Pieces       int             // how many pieces it arrived in
+	Sources      []Source        // web pages, see websearch.go
 }
 
 // ToolCall is the model asking the harness to run a tool.
@@ -99,13 +116,18 @@ type Usage struct {
 	OutputTokens int     `json:"completion_tokens"`
 	Cost         float64 `json:"cost"`
 	InputDetails struct {
-		CachedTokens int `json:"cached_tokens"`
+		CachedTokens int `json:"cached_tokens"`                // read from the cache
+		WrittenCache int `json:"cache_write_tokens,omitempty"` // saved for the next call
 	} `json:"prompt_tokens_details"`
 }
 
-// callOnce makes one HTTP request. Call, in retry.go, calls it again if that can help.
+// callOnce sends the conversation. Call, in retry.go, calls it again if that can help.
 func (m *Model) callOnce(ctx context.Context, messages []json.RawMessage, tools []Tool, onText func(string)) (*Reply, error) {
-	request := Request{Model: m.Name, Stream: true, Messages: messages, Tools: toolSchemas(tools)}
+	return m.send(ctx, Request{Model: m.Name, Stream: true, Messages: messages, Tools: toolSchemas(tools), CacheControl: cacheFor(m.Name)}, onText)
+}
+
+// send makes one HTTP request.
+func (m *Model) send(ctx context.Context, request Request, onText func(string)) (*Reply, error) {
 	body, err := toJSON(request)
 	if err != nil {
 		return nil, err

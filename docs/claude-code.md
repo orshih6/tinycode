@@ -36,22 +36,22 @@ How does [Claude Code](https://code.claude.com/docs) do the same things? This pa
 
 | | tinycode | Claude Code |
 |---|---|---|
-| [Hooks](hooks.md) | Before and after a tool | Many more moments, for example when a session starts or the agent wants to stop |
+| [Hooks](hooks.md) | Before and after a tool, and when the agent wants to stop | Many more moments, for example when a session starts |
 | [Skills](skills.md) | `.tinycode/skills/NAME/SKILL.md` | `.claude/skills/NAME/SKILL.md`, with more options |
 | [MCP](mcp.md) | Tools, from programs on your computer | Also servers on the web, and more than tools |
 | [Sandbox](sandbox.md) | Network on or off | A list of allowed websites |
 | Project you do not know | Shows what it wants to run, asks once | Asks if you trust the folder |
 | [MCP tools](mcp.md) only when needed | When the descriptions are long | Yes, it searches for them |
 | [Plan mode](plan.md) | `/plan` | Yes, with a key or `/plan` |
-| [Background commands](background.md) | The model must look | The model is told when a command ends |
+| [Background commands](background.md) | The model is told at its next call | It is also woken up when a command ends |
 | [Images](web-and-images.md) | From files | Also pasted |
 
 ## What is still missing
 
 Not much that would teach you something new. Good exercises for your own changes:
 
-1. **Tell the model when a background command ends**, so that it does not have to look.
-2. **Search the web**, not only read one page.
-3. **Use the provider's own cache settings**, which some models need.
+1. **Wake the model up when a background command ends**, also while the program waits for you to type.
+2. **Mark the cache for Qwen models**, which need the mark inside a message.
+3. **Ask rules**: a list `ask` next to `allow` and `deny`, for tools that must ask even with `-yolo`.
 
 Themes, plugins and editor extensions are left out on purpose. They are a lot of code, and they teach little about agents.

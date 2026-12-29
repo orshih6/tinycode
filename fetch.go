@@ -91,7 +91,7 @@ func fetch(ctx context.Context, address string) (string, error) {
 func fetchTool() Tool {
 	return Tool{
 		Name:          "fetch",
-		Description:   "Read a web page as plain text, for example documentation. Use it only for an address that the user gave or that you know well.",
+		Description:   "Read a web page as plain text, for example documentation. Use it only for an address that the user gave, that websearch found, or that you know well.",
 		Params:        []Param{{Name: "url", Description: "The full address"}},
 		NeedsApproval: always, // the address itself could carry a secret to a website
 		Run:           func(ctx context.Context, args Args) (string, error) { return fetch(ctx, args["url"]) },

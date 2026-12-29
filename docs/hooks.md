@@ -1,6 +1,6 @@
 # Hooks
 
-**The idea:** you can write "always run `gofmt`" in `AGENTS.md`, but a model can forget it. A hook is **your own command that the harness runs before or after a tool**. The model cannot forget it, because the model does not decide.
+**The idea:** you can write "always run `gofmt`" in `AGENTS.md`, but a model can forget it. A hook is **your own command that the harness runs before or after a tool, or when the model says it has finished**. The model cannot forget it, because the model does not decide.
 
 > An instruction is a wish. A hook is a rule.
 
@@ -52,6 +52,40 @@ Your command gets:
 
 In an after hook, `result` has what the tool returned.
 
+## Stop hooks: do not trust "done"
+
+The loop ends when the model asks for no more tools. But that only means that the model *thinks* it has finished. A **stop hook** checks it:
+
+```mermaid
+flowchart LR
+    D["Model: Done!"] --> S{"stop hook:<br/>go test ./..."}
+    S -->|"exit 0"| E["The turn ends"]
+    S -->|"exit 1 + text"| L["The text goes into the list"] --> W["The model works again"] --> D
+```
+
+```json
+{
+  "hooks": {
+    "stop": [{ "tools": ["write", "edit"], "command": "go test ./... 2>&1" }]
+  }
+}
+```
+
+Here `tools` means: run it only if one of these tools was used for this request, also by a helper. So a simple question does not start your tests. Add `bash` to the list if commands change your files too. Without `tools`, it runs after every answer.
+
+If the command fails, the model gets a message in this form, and the loop goes round again:
+
+```json
+{ "role": "user", "content": "You are not finished: a hook found a problem: --- FAIL: TestSum ..." }
+```
+
+- **At most 3 times** for one request. Then tinycode stops with an error. Without this limit, a test that nobody can fix would cost money until `maxSteps`.
+- **Not in plan mode**, because nothing has changed yet.
+- **At most 2 minutes**, like every hook. For slow tests, run only a part of them.
+- On stdin, `result` has the model's last answer.
+
+The model can still cheat, for example by deleting the test. A hook checks only what you wrote in it.
+
 ## The raw JSON
 
 From a real run. The model wants to change `.env`:
@@ -92,12 +126,13 @@ So write the text for the model: say what is wrong **and what to do instead**.
 | Before `write`, `edit` | Protect some files |
 | Before `bash` | Read the command from stdin and refuse some of them |
 | After every tool | Write a log |
+| Stop | Run the tests, or the build |
 
 A before hook for `write` and `edit` does not cover `bash`: the model could still run `echo B=2 >> .env`. And on a Mac, `.ENV` is the same file as `.env`, but `*.env` does not fit it. So a hook is good against mistakes, not against somebody who tries. The [sandbox](sandbox.md) is stronger, but it does not know your own rules.
 
 ## The code
 
-`beforeHooks` and `afterHooks` in [hooks.go](../hooks.go). They are called in `tryTool` in [agent.go](../agent.go), just around the line that runs the tool.
+`beforeHooks`, `afterHooks` and `stopHooks` in [hooks.go](../hooks.go). The first two are called in `tryTool` in [agent.go](../agent.go), just around the line that runs the tool. The third is called in `Run`, where the loop would end.
 
 One detail: when `gofmt` changes a file after the model did, `/undo` must know about it. If not, it would think that *you* changed the file, and refuse. That is `changedByHook` in [undo.go](../undo.go).
 
